@@ -36,7 +36,19 @@ val tulisVersi by tasks.registering {
         f.parentFile.mkdirs(); f.writeText(versiDesktop)
     }
 }
-sourceSets.main { resources.srcDir(tulisVersi) }
+// Ekstensi browser (folder ekstensi/ di akar repo) ikut dibundel sebagai satu zip;
+// app mengekstraknya ke folder data supaya bisa dipasang lewat "Load unpacked".
+val bundelEkstensi by tasks.registering(Zip::class) {
+    from(rootProject.file("ekstensi")) { exclude("README.md") }
+    archiveFileName.set("kilatdown-ekstensi.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("generated/ekstensi"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+sourceSets.main {
+    resources.srcDir(tulisVersi)
+    resources.srcDir(bundelEkstensi.map { it.destinationDirectory })
+}
 
 compose.desktop {
     application {

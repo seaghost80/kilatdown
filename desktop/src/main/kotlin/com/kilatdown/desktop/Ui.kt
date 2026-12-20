@@ -694,18 +694,34 @@ private fun Info(label: String, nilai: String) {
 private fun DialogBrowser(k: Keadaan) {
     var aktif by remember { mutableStateOf(Jembatan.aktif) }
     var status by remember { mutableStateOf(Jembatan.ringkasan()) }
+    val folderEkstensi = remember { runCatching { Ekstensi.siapkan(Pembaruan.versiSaatIni) }.getOrNull() }
     AlertDialog(
         onDismissRequest = { k.dialog = null },
         title = { Text("Integrasi browser") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Pasang ekstensi KilatDown di Chrome, Edge, Brave, atau Firefox. Setelah itu:\n" +
+                    "Dengan ekstensi KilatDown di Chrome, Edge, Brave, atau Firefox:\n" +
                     "• unduhan dari browser otomatis diambil alih KilatDown,\n" +
                     "• klik kanan tautan → \"Download dengan KilatDown\",\n" +
-                    "• tombol \"Download video\" muncul melayang di atas video (YouTube & stream HLS).\n\n" +
-                    "Ekstensi hanya berbicara dengan KilatDown di komputer ini (127.0.0.1); halaman web tidak bisa memakainya."
+                    "• tombol \"Download video\" melayang di atas video (YouTube & stream HLS)."
                 )
+                Text("Cara pasang (Chrome/Edge/Brave)", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "1. Buka chrome://extensions (Edge: edge://extensions)\n" +
+                    "2. Nyalakan \"Mode pengembang\" / \"Developer mode\"\n" +
+                    "3. Klik \"Muat yang belum dikemas\" / \"Load unpacked\", pilih folder ekstensi di bawah\n" +
+                    "Firefox: about:debugging → Firefox ini → Muat Pengaya Sementara → pilih manifest.json di folder itu."
+                )
+                if (folderEkstensi != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(folderEkstensi.absolutePath, Modifier.weight(1f), fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { Sistem.salin(folderEkstensi.absolutePath); k.pesan = "Jalur folder disalin" }) { Text("Salin") }
+                    TextButton(onClick = { Sistem.buka(folderEkstensi) }) { Text("Buka folder") }
+                } else Text("Folder ekstensi tidak tersedia di build ini.", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.error)
+                Text("Folder ini tetap sama setelah KilatDown diperbarui; ekstensi ikut versi baru saat browser dibuka ulang.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(aktif, onCheckedChange = {
                         aktif = it; Jembatan.aktif = it; status = Jembatan.ringkasan()
@@ -717,8 +733,8 @@ private fun DialogBrowser(k: Keadaan) {
         },
         confirmButton = {
             Row {
-                TextButton(onClick = { Sistem.bukaTautan("https://github.com/seaghost80/kilatdown/tree/main/ekstensi#readme") }) {
-                    Text("Cara pasang ekstensi")
+                TextButton(onClick = { Sistem.salin("chrome://extensions"); k.pesan = "chrome://extensions disalin, tempel di bilah alamat" }) {
+                    Text("Salin chrome://extensions")
                 }
                 Button(onClick = { k.dialog = null }) { Text("OK") }
             }

@@ -4,7 +4,7 @@ Integrasi browser untuk KilatDown Windows & Linux.
 - Cookie dan Referer dari browser ikut terbawa, jadi tautan yang butuh login tetap bisa diunduh
 - Menu ⋮ → *Integrasi browser…* untuk menyalakan/mematikan. Aplikasi hanya menerima kiriman dari ekstensi di komputer yang sama (127.0.0.1)
 
-Cara memasang ekstensi: lihat `ekstensi/README.md` di repo.
+Ekstensi sudah ada di dalam aplikasi: menu ⋮ → *Integrasi browser…* → *Buka folder*, lalu pasang lewat *Load unpacked* di `chrome://extensions` (langkah lengkap di dialog itu dan di `ekstensi/README.md`).
 
 **Berkas**
 - Windows 10/11: `KilatDown-0.8.0-windows-x64.msi` (tanpa hak admin, pasang di atas versi lama) atau `…-portable.zip`
