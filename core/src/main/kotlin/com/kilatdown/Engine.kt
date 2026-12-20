@@ -1116,7 +1116,9 @@ object Engine {
             val m = Magnet.parse(url)
             // tanpa tr= -> DHT (BEP 5) satu-satunya sumber peer; dengan tr= -> DHT fallback
             val peers0 = collectPeers(m.trackers, null, m.infoHash, peerId, job.cancel, "started")
-            info = TorrentClient.fetchMetadata(peers0, m.infoHash, peerId, job.cancel)
+            info = TorrentClient.fetchMetadata(peers0, m.infoHash, peerId, job.cancel) {
+                collectPeers(m.trackers, null, m.infoHash, peerId, job.cancel, "")
+            }
             announceUrls = m.trackers
         } else {
             val META_CAP = 16L shl 20 // 16 MB: metainfo .torrent wajar jauh lebih kecil
@@ -1208,7 +1210,9 @@ object Engine {
                 peers = collectPeers(announceUrls, info, info.infoHash, peerId, job.cancel, "started"),
                 part = part,
                 done = done,
-                maxConn = maxConn,
+                // setelan "koneksi" (1–16) untuk segmen HTTP; swarm publik butuh jauh lebih
+                // banyak peer (banyak yang lambat/choke) — uji nyata 21 Des: 4 peer = ±120 KB/s
+                maxConn = (maxConn * 4).coerceIn(16, 48),
                 cancel = job.cancel,
                 speed = speed,
                 peerId = peerId,
@@ -1252,47 +1256,68 @@ object Engine {
         return P.storeTree(folder, categoryFor(folder), entries, part)
     }
 
-    /** Peer dari tracker; DHT (BEP 5) sebagai fallback saat tracker kosong/mati
-     *  atau magnet tanpa tr=. Seed DHT: bootstrap publik + kunci `nodes` torrent. */
+    /** Peer dari SEMUA tracker (paralel) + DHT (BEP 5) bila hasilnya sedikit/kosong
+     *  atau magnet tanpa tr=. Seed DHT: bootstrap publik + kunci `nodes` torrent.
+     *  Uji nyata 21 Des: swarm publik penuh peer basi — berhenti di tracker pertama
+     *  (4 peer) membuat magnet gagal; kumpulkan sebanyak mungkin lalu dedup. */
     private fun collectPeers(
         urls: List<String>, info: TorrentInfo?, infoHash: ByteArray, peerId: ByteArray,
         cancel: AtomicBoolean, event: String
     ): List<Peer> {
+        val all = LinkedHashMap<String, Peer>()
+        val errs = mutableListOf<String>()
         if (urls.isNotEmpty()) {
-            val fromTrackers = runCatching { announcePeers(urls, infoHash, peerId, 0L, 0L, event) }.getOrNull()
-            if (!fromTrackers.isNullOrEmpty()) return fromTrackers
+            runCatching { announcePeers(urls, infoHash, peerId, 0L, 0L, event) }
+                .onFailure { errs += it.message ?: "tracker gagal" }
+                .getOrNull()?.forEach { all.putIfAbsent("${it.host}:${it.port}", it) }
         }
-        return Dht.getPeers(infoHash, peerId, cancel, seedNodes = info?.seedNodes ?: emptyList())
+        if (all.size < ENOUGH_PEERS && !cancel.get()) {
+            runCatching { Dht.getPeers(infoHash, peerId, cancel, seedNodes = info?.seedNodes ?: emptyList()) }
+                .onFailure { errs += it.message ?: "DHT gagal" }
+                .getOrNull()?.forEach { all.putIfAbsent("${it.host}:${it.port}", it) }
+        }
+        Log.i(TAG, "torrent: ${all.size} peer terkumpul (tracker ${urls.size}, event='$event')")
+        if (all.isEmpty()) throw RuntimeException(errs.joinToString("; ").ifBlank { "Tidak ada peer" })
+        return all.values.toList()
     }
 
-    /** Announce ke semua tracker sampai dapat peer; lempar bila semuanya gagal/kosong.
+    private const val ENOUGH_PEERS = 30
+
+    /** Announce ke semua tracker sekaligus (tiap tracker utas sendiri, batas 25 dtk);
+     *  gabungkan peer semua tracker. Lempar bila semuanya gagal/kosong.
      *  URL eksplisit: dari announce metainfo (.torrent) atau dari tr= magnet. */
     private fun announcePeers(
         urls: List<String>, infoHash: ByteArray, peerId: ByteArray,
         downloaded: Long, left: Long, event: String
     ): List<Peer> {
-        val all = mutableListOf<Peer>()
-        var lastErr: String? = null
-        for (u in urls) {
-            try {
-                val peers = if (u.startsWith("udp://", true)) {
-                    Tracker.announceUdp(
-                        u, infoHash, peerId, downloaded, left,
-                        when (event) { "started" -> 2; "completed" -> 1; "stopped" -> 3; else -> 0 }
-                    )
-                } else {
-                    Tracker.announceHttp(u, infoHash, peerId, downloaded, left, event)
+        val all = java.util.Collections.synchronizedList(mutableListOf<Peer>())
+        val lastErr = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val threads = urls.distinct().take(20).map { u ->
+            Thread {
+                try {
+                    val peers = if (u.startsWith("udp://", true)) {
+                        Tracker.announceUdp(
+                            u, infoHash, peerId, downloaded, left,
+                            when (event) { "started" -> 2; "completed" -> 1; "stopped" -> 3; else -> 0 }
+                        )
+                    } else {
+                        Tracker.announceHttp(u, infoHash, peerId, downloaded, left, event)
+                    }
+                    all += peers
+                    Log.i(TAG, "tracker $u: ${peers.size} peer")
+                } catch (e: Exception) {
+                    lastErr.set(e.message)
+                    Log.w(TAG, "tracker $u gagal: ${e.message}")
                 }
-                all += peers
-                if (all.isNotEmpty()) break // tracker pertama yang memberi peer sudah cukup
-            } catch (e: Exception) {
-                lastErr = e.message
-            }
+            }.apply { isDaemon = true; start() }
         }
-        if (all.isEmpty()) {
-            throw RuntimeException("Tracker tidak memberi peer" + (lastErr?.let { ": $it" } ?: ""))
+        val deadline = System.currentTimeMillis() + 25_000
+        for (t in threads) t.join(maxOf(1L, deadline - System.currentTimeMillis()))
+        val snapshot = synchronized(all) { all.toList() }
+        if (snapshot.isEmpty()) {
+            throw RuntimeException("Tracker tidak memberi peer" + (lastErr.get()?.let { ": $it" } ?: ""))
         }
-        return all
+        return snapshot
     }
 
     internal class SpeedWindow {

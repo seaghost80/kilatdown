@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -35,6 +37,12 @@ import kotlin.test.assertTrue
  * tracker HTTP/UDP palsu + seeder BEP 3 palsu, unduhan end-to-end lewat Engine.
  */
 class TorrentTest {
+
+    // Uji ini LURING: sejak DHT juga dipakai saat tracker memberi peer sedikit (21 Des),
+    // bootstrap publik bawaan harus dimatikan supaya uji tidak bertanya ke internet.
+    private val bootstrapAsli = Dht.bootstrapHosts
+    @BeforeTest fun dhtLuring() { Dht.bootstrapHosts = listOf("127.0.0.1:1") }
+    @AfterTest fun dhtPulih() { Dht.bootstrapHosts = bootstrapAsli }
 
     private fun tempDir(tag: String): File =
         java.nio.file.Files.createTempDirectory("kd-torr-$tag").toFile()
@@ -383,6 +391,36 @@ class TorrentTest {
             assertTrue(seeder.requestOrder.count { it == 0 } > 4, "harus ada retry piece 0")
         } finally {
             seeder.close()
+        }
+    }
+
+    @Test fun peerJahatDiblokirPieceDiambilPeerLain() {
+        // uji nyata 21 Des: satu peer swarm publik mengirim piece rusak berulang — dulu
+        // seluruh unduhan gagal ("gagal verifikasi 3x"); kini peer itu diblokir
+        val dir = tempDir("jahat")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val fx = fixture()
+        val jahat = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash, alwaysCorruptPiece0 = true)
+        val jujur = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash)
+        try {
+            val info = TorrentInfo.parse(assembleTorrent(fx, "http://127.0.0.1:1/announce"))
+            val part = File(dir, "part_jahat.bin")
+            RandomAccessFile(part, "rw").use { it.setLength(info.totalLength) }
+            val done = BooleanArray(info.nPieces)
+            // peer jahat lebih dulu dan diberi kembali tiap isi ulang: tetap harus diabaikan
+            TorrentClient.download(
+                info, listOf(Peer("127.0.0.1", jahat.port), Peer("127.0.0.1", jujur.port)), part, done, 1,
+                AtomicBoolean(false), Engine.SpeedWindow(), Tracker.newPeerId(), AtomicLong(),
+                { listOf(Peer("127.0.0.1", jahat.port), Peer("127.0.0.1", jujur.port)) }
+            )
+            assertTrue(done.all { it })
+            assertContentEquals(fx.content, part.readBytes())
+            assertEquals(1, jahat.handshakes.get(), "peer jahat tidak boleh disambung lagi setelah diblokir")
+            // piece 64 KB = 4 blok 16 KB per permintaan; 2 kesempatan = 8 permintaan blok
+            assertEquals(8, jahat.requestOrder.count { it == 0 }, "peer jahat diberi tepat 2 kesempatan untuk piece 0")
+        } finally {
+            jahat.close(); jujur.close()
         }
     }
 
@@ -738,6 +776,8 @@ private class FakeSeeder(
     private val infoHash: ByteArray,
     private val havePieces: (Int) -> Boolean = { true },
     private val corruptFirstBlockOfPiece0: Boolean = false,
+    /** Peer jahat: piece 0 SELALU rusak (uji blokir peer). */
+    private val alwaysCorruptPiece0: Boolean = false,
     /** dict `info` bencoded — bila ada, seeder melayani metadata BEP 9 (jalur magnet). */
     private val metadata: ByteArray? = null,
     /** Peer tambahan untuk pesan BEP 11 ut_pex (added). */
@@ -841,7 +881,8 @@ private class FakeSeeder(
                         if (start >= content.size) continue
                         val end = minOf(start + len, content.size.toLong()).toInt()
                         val data = content.copyOfRange(start.toInt(), end)
-                        if (corruptFirstBlockOfPiece0 && idx == 0 && begin == 0 && corrupted.compareAndSet(true, false)) {
+                        if (alwaysCorruptPiece0 && idx == 0 && begin == 0 ||
+                            corruptFirstBlockOfPiece0 && idx == 0 && begin == 0 && corrupted.compareAndSet(true, false)) {
                             data[0] = (data[0].toInt() xor 0xFF).toByte()
                         }
                         send(output, 7, piecePayload(idx, begin, data))

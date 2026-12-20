@@ -195,5 +195,17 @@ Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu ba
 - **Uji core 23/23**: node KRPC palsu dua tingkat (A kenali B → walking), E2E magnet tanpa tracker lewat DHT, E2E pex (peer kedua di-connect klien), ERROR jujur bootstrap mati.
 - **Jebakan baru**: (1) `metadata_size` extended handshake BEP 9 = kunci TOP-LEVEL, bukan di dalam `m` — klien yang membacanya di tempat salah menunggu tanpa batas; (2) bit ekstensi BEP 10 = `reserved[5]` = byte ke-5 dari reserved (index 19+5 dalam handshake yang dibaca setelah psl), bukan 19+8+5; (3) `Engine.start` menyetel ulang `Limiter` dari preferensi — uji yang butuh throttle harus set setelah start; (4) filter "sudah ditanya" harus pakai kunci host:port, bukan hex node ID.
 
+## Torrent — uji jaringan NYATA (21 Des 2026, belum rilis)
+
+Uji pertama di internet sungguhan: film terbuka Blender **Big Buck Bunny** lewat magnet (multi-file, 276 MB, 1055 piece × 256 KB). Uji opsional `TorrentNyataTest` — tidak jalan di `:core:test` biasa kecuali `KILAT_UJI_NYATA=<magnet|.torrent>` + `KILAT_UJI_DIR=<folder>` diisi; log di `<folder>/nyata.log`.
+
+- **Percobaan 1 GAGAL dalam 23 detik**: `announcePeers` berhenti di tracker pertama (4 peer), DHT tak dipakai karena tracker "berhasil", `fetchMetadata` mencoba 4 peer berurutan — semuanya basi/tertutup.
+- **Perbaikan**: (1) semua tracker di-announce paralel (batas 25 dtk) dan peer digabung + dedup; DHT ikut bila < 30 peer; pesan galat tracker/DHT asli dibawa. (2) metadata BEP 9 dari 12 peer sekaligus, isi ulang peer (≤6×) selama ≤4 menit.
+- **Percobaan 2 SELESAI**: 312 peer dari 5 tracker (1 tracker mati), metadata ±2 dtk, 276 MB dalam ±14 menit (rata-rata ±330 KB/s, puncak ±590 KB/s), semua piece lolos SHA-1, pohon folder benar (mp4 + poster + srt), mp4 terbaca ffprobe (634,6 dtk).
+- **Perbaikan kecepatan**: koneksi peer torrent kini `(setelan koneksi × 4).coerceIn(16, 48)` — setelan 1–16 itu untuk segmen HTTP; swarm publik butuh banyak peer. Peer yang men-choke > 45 dtk (`CHOKE_LIMIT_MS`) dilepas dan dikembalikan ke ekor pool.
+- **Percobaan 3 (16–48 peer) GAGAL di 97 MB**: kecepatan naik ke ±1 MB/s, tapi satu peer mengirim piece 124 rusak 3x dalam 2 dtk → mesin minta ulang ke peer YANG SAMA lalu menyerahkan seluruh unduhan ("gagal verifikasi 3x"). Perbaikan: peer diberi 2 kesempatan (`PEER_STRIKES`) lalu diblokir (host:port, juga dari isi ulang tracker & PEX) dan piece dilepas ke peer lain; unduhan baru gagal setelah 8 kegagalan total satu piece (`BAD_PIECE_LIMIT`). Uji baru `peerJahatDiblokirPieceDiambilPeerLain`.
+- **Percobaan 4 SELESAI**: 276 MB dalam ±3,6 menit (dulu ±14 menit; rata-rata ±1,3 MB/s, puncak ±2,2 MB/s), mp4 terdekode penuh oleh ffmpeg tanpa galat.
+- **Uji core tetap luring**: `TorrentTest` mematikan bootstrap DHT publik di `@BeforeTest` (DHT kini dipanggil lebih sering — tanpa itu uji bertanya ke internet dan berjalan bermenit-menit).
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

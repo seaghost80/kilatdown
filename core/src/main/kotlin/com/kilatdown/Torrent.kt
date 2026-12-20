@@ -533,9 +533,18 @@ object Tracker {
 object TorrentClient {
     private const val TAG = "KilatDown"
     private const val BLOCK = 1 shl 14 // 16 KiB
-    private const val BAD_PIECE_LIMIT = 3
+    /** Total kegagalan hash satu piece (dari peer mana pun) sebelum unduhan dinyatakan gagal. */
+    private const val BAD_PIECE_LIMIT = 8
+    /** Kegagalan hash dari SATU peer sebelum peer itu diblokir. Uji nyata 21 Des: satu peer
+     *  di swarm publik mengirim piece rusak berulang — dulu mesin meminta ulang ke peer yang
+     *  sama sampai batas lalu menyerah seluruh unduhan. */
+    private const val PEER_STRIKES = 2
     private const val MAX_MSG = 4 shl 20
     private const val STALL_LIMIT_MS = 10 * 60_000L
+    /** Peer yang terus men-choke kita selama ini dilepas (slot untuk peer lain),
+     *  lalu dikembalikan ke ekor pool untuk dicoba lagi nanti. Uji nyata 21 Des:
+     *  peer choke + keep-alive memegang slot tanpa batas. */
+    internal var CHOKE_LIMIT_MS = 45_000L
 
     /** Bitmap piece -> base64 (disimpan di task untuk resume). */
     fun encodeDone(done: BooleanArray): String =
@@ -572,29 +581,80 @@ object TorrentClient {
 
     /**
      * BEP 9/10: ambil dict info (metadata) dari peer lewat ekstensi ut_metadata —
-     * jalur magnet (tanpa berkas .torrent). Peer dicoba berurutan; peer tanpa
-     * ekstensi dilewati. Metadata diverifikasi terhadap info_hash dari link magnet
-     * sebelum dipercaya (SHA-1).
+     * jalur magnet (tanpa berkas .torrent). Banyak peer dicoba SEKALIGUS (swarm publik
+     * penuh peer basi/tertutup); peer pertama yang berhasil menang. Daftar habis ->
+     * [refill] (announce ulang + DHT) sampai batas waktu. Metadata diverifikasi
+     * terhadap info_hash dari link magnet sebelum dipercaya (SHA-1).
      */
     internal fun fetchMetadata(
         peers: List<Peer>,
         infoHash: ByteArray,
         peerId: ByteArray,
-        cancel: AtomicBoolean
+        cancel: AtomicBoolean,
+        parallel: Int = 12,
+        budgetMs: Long = 4 * 60_000L,
+        refill: (() -> List<Peer>)? = null
     ): TorrentInfo {
         require(infoHash.size == 20) { "info_hash harus 20 byte" }
+        val lock = Object()
+        val queue = ArrayDeque(peers)
+        val tried = HashSet<String>()
+        var result: TorrentInfo? = null
         var lastErr: String? = null
-        for (peer in peers.take(4)) {
-            if (cancel.get()) throw RuntimeException("Dibatalkan")
-            try {
-                return fetchMetadataFrom(peer, infoHash, peerId, cancel)
-            } catch (e: Exception) {
-                lastErr = e.message
-                Log.w(TAG, "metadata dari peer ${peer.host}:${peer.port} gagal: ${e.message}")
-            }
+        var active = 0
+        var finished = false // utas utama menyerah (isi ulang habis)
+        val deadline = System.currentTimeMillis() + budgetMs
+        fun stopNow() = finished || cancel.get() || result != null || System.currentTimeMillis() > deadline
+        val workers = (1..parallel).map {
+            Thread {
+                while (true) {
+                    val peer = synchronized(lock) {
+                        var p: Peer? = null
+                        while (p == null && !stopNow()) {
+                            val c = queue.removeFirstOrNull()
+                            if (c == null) lock.wait(500) // utas utama mengisi ulang bila semua menganggur
+                            else if (tried.add("${c.host}:${c.port}")) p = c
+                        }
+                        if (p != null) active++
+                        p
+                    } ?: break
+                    try {
+                        val info = fetchMetadataFrom(peer, infoHash, peerId, cancel)
+                        synchronized(lock) { if (result == null) result = info; lock.notifyAll() }
+                    } catch (e: Exception) {
+                        synchronized(lock) { lastErr = e.message }
+                        Log.w(TAG, "metadata dari peer ${peer.host}:${peer.port} gagal: ${e.message}")
+                    } finally {
+                        synchronized(lock) { active--; lock.notifyAll() }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
         }
+        // utas utama: isi ulang daftar peer bila habis, selama waktu masih ada
+        var refills = 0
+        while (true) {
+            val needRefill = synchronized(lock) {
+                if (stopNow()) return@synchronized null
+                if (queue.isEmpty() && active == 0) true else { lock.wait(1000); false }
+            } ?: break
+            if (!needRefill) continue
+            if (refill == null || refills >= 6) break
+            refills++
+            val more = runCatching { refill() }.getOrElse { lastErr = it.message; emptyList() }
+            synchronized(lock) {
+                val fresh = more.filter { "${it.host}:${it.port}" !in tried }
+                queue.addAll(fresh)
+                Log.i(TAG, "metadata: isi ulang #$refills, ${fresh.size} peer baru")
+                lock.notifyAll()
+            }
+            if (more.none { "${it.host}:${it.port}" !in tried }) Thread.sleep(5000)
+        }
+        synchronized(lock) { finished = true; lock.notifyAll() }
+        workers.forEach { it.join(100) }
+        result?.let { return it }
+        if (cancel.get()) throw RuntimeException("Dibatalkan")
         throw RuntimeException(
-            "Tidak ada peer yang bisa memberi metadata (BEP 9)" +
+            "Tidak ada peer yang bisa memberi metadata (BEP 9, ${tried.size} peer dicoba)" +
                 (lastErr?.let { ": $it" } ?: "")
         )
     }
@@ -604,7 +664,7 @@ object TorrentClient {
     ): TorrentInfo {
         val s = Socket()
         try {
-            s.connect(InetSocketAddress(peer.host, peer.port), 10_000)
+            s.connect(InetSocketAddress(peer.host, peer.port), 7_000)
             s.soTimeout = 20_000
             s.tcpNoDelay = true
             val input = DataInputStream(s.getInputStream())
@@ -732,6 +792,7 @@ object TorrentClient {
         // dideklarasikan sebelum worker: worker menambah peer hasil PEX ke pool
         val pool = ArrayDeque<Peer>()
         pool.addAll(peers)
+        val banned = ConcurrentHashMap.newKeySet<String>() // host:port pengirim piece rusak
 
         fun worker(peer: Peer) {
             var sock: Socket? = null
@@ -741,6 +802,7 @@ object TorrentClient {
             var gotCount = 0
             var blockCount = 0
             var pieceLen = 0L
+            var strikes = 0 // kegagalan hash dari peer ini
             fun requestPiece(out: DataOutputStream, idx: Int, len: Long) {
                 var begin = 0L
                 while (begin < len) {
@@ -784,8 +846,13 @@ object TorrentClient {
                 sendMsg(output, 2, ByteArray(0)) // interested
                 var bitfield: BooleanArray? = null
                 var unchoked = false
+                var chokedSince = System.currentTimeMillis()
                 val missing = HashSet<Int>() // piece yang dilaporkan TIDAK dimiliki peer ini
                 while (!cancel.get() && !allDone() && fatal.get() == null) {
+                    if (!unchoked && System.currentTimeMillis() - chokedSince > CHOKE_LIMIT_MS) {
+                        synchronized(pool) { if (peer !in pool) pool.addLast(peer) }
+                        throw RuntimeException("di-choke > ${CHOKE_LIMIT_MS / 1000} dtk, coba lagi nanti")
+                    }
                     // ambil kerja bila di-uncoke dan belum memegang piece
                     if (unchoked && claimed < 0) {
                         val idx = claim(Thread.currentThread()) { it in missing }
@@ -826,14 +893,14 @@ object TorrentClient {
                                     (d["added"] as? ByteArray)?.let { extra ->
                                         val np = Tracker.parsePeers(extra).filter { it != peer }
                                         if (np.isNotEmpty()) synchronized(pool) {
-                                            np.forEach { p -> if (p !in pool) pool.addLast(p) }
+                                            np.forEach { p -> if (p !in pool && "${p.host}:${p.port}" !in banned) pool.addLast(p) }
                                         }
                                     }
                                     (d["nodes"] as? ByteArray)?.let { Dht.addNodes(it) }
                                 }
                             }
                         }
-                        0 -> unchoked = false
+                        0 -> { if (unchoked) chokedSince = System.currentTimeMillis(); unchoked = false }
                         1 -> unchoked = true
                         5 -> {
                             val bf = parseBitfield(pl)
@@ -879,8 +946,8 @@ object TorrentClient {
                                             Log.i(TAG, "piece ${claimed + 1}/$n selesai (${fmtSize(pieceLen)})")
                                             claimed = -1; buf = null; gotBlocks = null; gotCount = 0
                                         } else {
-                                            val tries = (badPieces[claimed] ?: 0) + 1
-                                            badPieces[claimed] = tries
+                                            val tries = badPieces.merge(claimed, 1, Int::plus) ?: 1
+                                            strikes++
                                             if (tries >= BAD_PIECE_LIMIT) {
                                                 fatal.set(
                                                     RuntimeException(
@@ -888,6 +955,10 @@ object TorrentClient {
                                                             "torrent korup atau peer jahat"
                                                     )
                                                 )
+                                            } else if (strikes >= PEER_STRIKES) {
+                                                // piece dilepas di finally -> peer lain mengambilnya
+                                                banned += "${peer.host}:${peer.port}"
+                                                throw RuntimeException("hash piece ${claimed + 1} salah ${strikes}x dari peer ini — diblokir")
                                             } else {
                                                 Log.w(TAG, "hash piece ${claimed + 1} salah — minta ulang ($tries/$BAD_PIECE_LIMIT)")
                                                 gotBlocks = BooleanArray(blockCount)
@@ -940,6 +1011,7 @@ object TorrentClient {
                     synchronized(pool) {
                         while (active.get() < maxConn && pool.isNotEmpty() && !allDone() && !cancel.get()) {
                             val p = pool.removeFirst()
+                            if ("${p.host}:${p.port}" in banned) continue
                             active.incrementAndGet()
                             // thread() langsung jalan (start=true default); jangan start() lagi
                             val t = thread(isDaemon = true, name = "kilat-torr") {
@@ -954,7 +1026,7 @@ object TorrentClient {
                     val fresh = try { refillPeers() } catch (e: Exception) {
                         Log.w(TAG, "announce ulang gagal: ${e.message}")
                         emptyList<Peer>()
-                    }
+                    }.filter { "${it.host}:${it.port}" !in banned }
                     if (fresh.isEmpty()) {
                         emptyAnnounces++
                         if (emptyAnnounces >= 8) {

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Seaghost Creative. Lihat berkas NOTICE untuk syarat tambahan (kredit & nama/logo).
+
+package com.kilatdown
+
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * Uji NYATA di internet — tidak ikut `:core:test` biasa. Jalan hanya bila
+ * `KILAT_UJI_NYATA=<magnet atau jalur .torrent>` dan `KILAT_UJI_DIR=<folder>`.
+ * Log mesin + progres ditulis ke `<folder>/nyata.log`. Gunakan konten legal/terbuka.
+ */
+class TorrentNyataTest {
+    @Test fun unduhTorrentPublik() {
+        val src = System.getenv("KILAT_UJI_NYATA") ?: return
+        val dir = File(System.getenv("KILAT_UJI_DIR") ?: return).apply { mkdirs() }
+        val menit = (System.getenv("KILAT_UJI_MENIT") ?: "20").toLong()
+        val log = File(dir, "nyata.log")
+        fun tulis(s: String) = synchronized(log) { log.appendText("${System.currentTimeMillis() / 1000} $s\n") }
+        Kilat.platform = NyataPlatform(dir, ::tulis)
+        Engine.Limiter.kbps = 0
+        val task = DownloadTask(url = src, fileName = "")
+        val latch = CountDownLatch(1)
+        var terakhir = 0L
+        Engine.start(task, 4) { t ->
+            val now = System.currentTimeMillis()
+            if (now - terakhir > 5000) {
+                terakhir = now
+                tulis("PROGRES ${t.status} ${t.fileName} ${t.downloadedBytes}/${t.totalSize} ${"%.0f".format(t.speedBps / 1024)} KB/s")
+            }
+            if (t.status == Status.DONE || t.status == Status.ERROR) latch.countDown()
+        }
+        val selesai = latch.await(menit, TimeUnit.MINUTES)
+        tulis("AKHIR selesai=$selesai status=${task.status} err=${task.error} saved=${task.savedPath}")
+        if (!selesai) Engine.stop(task.id, true)
+        assertEquals(Status.DONE, task.status, task.error)
+    }
+}
+
+private class NyataPlatform(dir: File, val tulis: (String) -> Unit) : Platform {
+    override val workDir: File = File(dir, "work").apply { mkdirs() }
+    private val downloadsDir = File(dir, "downloads").apply { mkdirs() }
+    private val prefsByName = HashMap<String, Prefs>()
+    override fun prefs(name: String): Prefs = prefsByName.getOrPut(name) {
+        object : Prefs {
+            private val s = HashMap<String, String>()
+            private val i = HashMap<String, Int>()
+            private val b = HashMap<String, Boolean>()
+            override fun getInt(key: String, def: Int) = i[key] ?: def
+            override fun putInt(key: String, value: Int) { i[key] = value }
+            override fun getBoolean(key: String, def: Boolean) = b[key] ?: def
+            override fun putBoolean(key: String, value: Boolean) { b[key] = value }
+            override fun getString(key: String, def: String?) = s[key] ?: def
+            override fun putString(key: String, value: String?) { if (value == null) s.remove(key) else s[key] = value }
+        }
+    }
+    override fun log(level: Char, msg: String, t: Throwable?) = tulis("$level $msg${t?.let { " :: $it" } ?: ""}")
+    override fun exists(displayName: String) = File(downloadsDir, displayName).exists()
+    override fun store(displayName: String, category: String, mime: String, source: File): String {
+        val target = File(downloadsDir, displayName)
+        source.renameTo(target) || run { source.copyTo(target, overwrite = true); source.delete() }
+        return target.absolutePath
+    }
+    override fun storeTree(folderName: String, category: String, entries: List<TreeEntry>, source: File): String {
+        val base = File(downloadsDir, folderName).apply { mkdirs() }
+        RandomAccessFile(source, "r").use { raf ->
+            for (e in entries) {
+                val out = File(base, e.relPath.replace('/', File.separatorChar))
+                out.parentFile?.mkdirs()
+                raf.seek(e.offset)
+                val buf = ByteArray(1 shl 20)
+                out.outputStream().use { os ->
+                    var left = e.length
+                    while (left > 0) {
+                        val n = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n <= 0) break
+                        os.write(buf, 0, n)
+                        left -= n
+                    }
+                }
+            }
+        }
+        source.delete()
+        return base.absolutePath
+    }
+    override fun mux(video: File, audio: File, outDir: File, baseName: String) =
+        MuxResult(File(outDir, "$baseName.mp4"), "mp4")
+    override fun mimeOf(f: File, videoKind: Boolean) = null
+    override fun hasVideoAndAudio(f: File) = false
+    override fun onQueueChanged() {}
+}
