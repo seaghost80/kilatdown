@@ -31,6 +31,11 @@ interface Platform {
      */
     fun store(displayName: String, category: String, mime: String, source: File): String
 
+    /** Simpan pohon torrent multi-file: potong [source] pada offset tiap entri ke
+     *  [entries] di bawah folder [folderName] (folder [category]). Kembalikan jalur
+     *  folder (desktop) atau jalur relatif MediaStore (Android); [source] dihapus. */
+    fun storeTree(folderName: String, category: String, entries: List<TreeEntry>, source: File): String
+
     /** Nama akhir berkas yang tersimpan bila platform menggantinya sendiri (Android MediaStore: "x (1).zip"). */
     fun storedName(saved: String): String? = null
 

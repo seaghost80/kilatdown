@@ -173,7 +173,21 @@ object Bencode {
     fun dictSpan(bytes: ByteArray): Pair<Map<String, Any?>, Int> = Cursor(bytes).dictSpan()
 }
 
-/** Metadata .torrent hasil parse. Prototipe ini mendukung torrent SATU berkas. */
+/** Satu berkas dalam pohon torrent multi-file: relPath '/'-separated, offset di
+ *  aliran piece kontigu, mime untuk platform simpan. */
+data class TreeEntry(val relPath: String, val length: Long, val offset: Long, val mime: String = "")
+
+/** Segmen path aman: buang ".."/kosong, karakter terlarang diganti "_". */
+private fun sanitizeRelPath(segs: List<String>): String? {
+    val clean = segs.map { s ->
+        s.replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_").trim().trim('.').take(80)
+    }.filter { it.isNotEmpty() && it != "." }
+    if (clean.isEmpty()) return null
+    val joined = clean.joinToString("/")
+    return if (joined.length > 240) null else joined
+}
+
+/** Metadata .torrent hasil parse (satu berkas atau pohon multi-file). */
 class TorrentInfo private constructor(
     val name: String,
     val totalLength: Long,
@@ -183,7 +197,9 @@ class TorrentInfo private constructor(
     val announceUrls: List<String>,
     val singleFile: Boolean,
     /** Kunci `nodes` torrent tanpa tracker (BEP 5): node DHT ber-IP known untuk seed. */
-    val seedNodes: List<Peer> = emptyList()
+    val seedNodes: List<Peer> = emptyList(),
+    /** Pohon berkas torrent multi-file (kosong untuk torrent satu berkas). */
+    val fileEntries: List<TreeEntry> = emptyList()
 ) {
     val nPieces: Int get() = pieceHashes.size
 
@@ -259,9 +275,29 @@ class TorrentInfo private constructor(
             if (hashes.size != nExpected) {
                 throw IllegalArgumentException("Jumlah hash piece (${hashes.size}) tidak cocok dengan ukuran torrent ($nExpected)")
             }
+            // multi-file: daftar berkas + offset dalam aliran piece kontigu
+            val entries = ArrayList<TreeEntry>()
+            if (single == null) {
+                var off = 0L
+                for (f in files!!) {
+                    @Suppress("UNCHECKED_CAST")
+                    val m = f as? Map<String, Any?> ?: continue
+                    val len = (m["length"] as? Long) ?: 0L
+                    @Suppress("UNCHECKED_CAST")
+                    val segs = (m["path"] as? List<*>)?.mapNotNull { s ->
+                        (s as? ByteArray)?.toString(Charsets.UTF_8)?.trim()?.ifBlank { null }
+                    } ?: emptyList()
+                    val rel = sanitizeRelPath(segs)
+                    if (rel != null && len > 0) entries.add(TreeEntry(rel, len, off))
+                    off += len
+                }
+                if (entries.isEmpty() || entries.sumOf { it.length } != total) {
+                    throw IllegalArgumentException("Daftar 'files' tidak konsisten dengan ukuran torrent")
+                }
+            }
             return TorrentInfo(
                 name.take(200), total, pieceLength, hashes, infoHash,
-                urls.filter { it.isNotEmpty() }.distinct(), single != null, seedNodes
+                urls.filter { it.isNotEmpty() }.distinct(), single != null, seedNodes, entries
             )
         }
     }

@@ -708,6 +708,11 @@ class MainActivity : AppCompatActivity() {
     @Suppress("DEPRECATION")
     private fun openSaved(t: DownloadTask) {
         val path = t.savedPath ?: return
+        // torrent multi-file: savedPath = jalur relatif folder MediaStore (bukan satu berkas)
+        if (!path.startsWith("content://") && !java.io.File(path).exists()) {
+            Toast.makeText(this, "Tersimpan di folder $path", Toast.LENGTH_LONG).show()
+            return
+        }
         val uri = if (path.startsWith("content://")) Uri.parse(path)
         else Uri.fromFile(java.io.File(path))
         val mime = Engine.guessMime(t.fileName)

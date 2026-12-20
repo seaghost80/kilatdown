@@ -8,6 +8,7 @@ import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.io.RandomAccessFile
 
 /** Isi antarmuka Platform modul core untuk Android (MediaStore, SharedPreferences, MediaMuxer). */
 class AndroidPlatform(private val ctx: Context) : Platform {
@@ -51,6 +52,37 @@ class AndroidPlatform(private val ctx: Context) : Platform {
         } ?: throw RuntimeException("Gagal menulis file")
         source.delete()
         return uri.toString()
+    }
+
+    override fun storeTree(folderName: String, category: String, entries: List<TreeEntry>, source: File): String {
+        val baseRel = "${Environment.DIRECTORY_DOWNLOADS}/KilatDown/$category/$folderName"
+        RandomAccessFile(source, "r").use { raf ->
+            for (e in entries) {
+                val name = e.relPath.substringAfterLast('/')
+                val dirRel = e.relPath.substringBeforeLast('/', "")
+                val rel = if (dirRel.isEmpty()) baseRel else "$baseRel/$dirRel"
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, e.mime.ifBlank { "application/octet-stream" })
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
+                }
+                val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw RuntimeException("Gagal membuat entri MediaStore")
+                ctx.contentResolver.openOutputStream(uri)?.use { os ->
+                    raf.seek(e.offset)
+                    val buf = ByteArray(1 shl 20)
+                    var left = e.length
+                    while (left > 0) {
+                        val n = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n <= 0) break
+                        os.write(buf, 0, n)
+                        left -= n
+                    }
+                } ?: throw RuntimeException("Gagal menulis file")
+            }
+        }
+        source.delete()
+        return baseRel
     }
 
     override fun storedName(saved: String): String? =

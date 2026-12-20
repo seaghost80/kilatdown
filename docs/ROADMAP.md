@@ -131,7 +131,7 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 
 Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu baris, jeda/lanjut, berhenti di 100% tanpa seeding).
 
-- **`Torrent.kt` (core, JVM murni — tanpa pustaka baru)**: decoder bencode + parser metainfo `.torrent` (satu berkas; multi-file ditolak dengan pesan jelas), info-hash SHA-1 dari dict `info` apa adanya, tracker HTTP (compact) **dan** UDP BEP 15 (magic `0x41727101980`, connect+announce), client peer BEP 3 (handshake, bitfield/have, request/piece, choke/unchoke, keep-alive), verifikasi SHA-1 per piece (gagal 3x = fatal, jujur), penulisan ke part file per offset piece.
+- **`Torrent.kt` (core, JVM murni — tanpa pustaka baru)**: decoder bencode + parser metainfo `.torrent` (satu berkas maupun pohon multi-file; segmen path disanitasi), info-hash SHA-1 dari dict `info` apa adanya, tracker HTTP (compact) **dan** UDP BEP 15 (magic `0x41727101980`, connect+announce), client peer BEP 3 (handshake, bitfield/have, request/piece, choke/unchoke, keep-alive), verifikasi SHA-1 per piece (gagal 3x = fatal, jujur), penulisan ke part file per offset piece.
 - **"Seperti MP4 biasa"**: piece diklaim berurutan dari depan (0,1,2,…) — satu peer memegang satu piece; Berkas terisi maju, progress bar/speed/ETA pakai mekanisme task yang sama (`transientDone` + ticker 1 dtk), limiter kecepatan global berlaku, jeda/batal = `Engine.stop` biasa.
 - **Resume nyata**: bitmap piece di-persist (`DownloadTask.torrentDone`, base64, JSON task) setiap piece selesai + saat jeda/batal; part file dengan ukuran cocok dipertahankan → lanjut, bukan mulai ulang. Proses mati saat mengunduh pun bisa resume.
 - **Watchdog**: tidak ada byte masuk 10 menit → ERROR jujur (swarm mati), bukan macet diam-diam. Peer habis → announce ulang (maks 8x kosong → ERROR).
@@ -144,14 +144,15 @@ Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu ba
   | Tracker HTTP compact → daftar peer | ✔ |
   | Tracker UDP BEP 15: magic, connect, announce, info-hash terkirim | ✔ |
   | Guard menolak tracker Layar Rumah | ✔ |
-  | Magnet & multi-file → ERROR pesan jujur | ✔ |
+  | Magnet dengan `tr=` → metadata BEP 9 dari peer, DONE | ✔ |
+  | Multi-file → pohon folder, isi identik per berkas | ✔ |
   | End-to-end lewat `Engine.start` (tracker+seeder palsu): DONE, hash file identik, **urutan piece sekuensial** | ✔ |
   | Piece rusak (klien) → diminta ulang → benar | ✔ |
   | Resume: piece done tidak diminta ulang, hasil utuh | ✔ |
   | Peer sebagian punya: semua piece tetap selesai | ✔ |
   | Bitmap resume round-trip + rusak → null | ✔ |
 - **Jebakan yang ketemu saat uji** (terdokumentasi biar tidak terulang): (1) handshake two-way harus *kirim dulu baru baca* — dua-duanya baca dulu = deadlock sampai soTimeout; (2) `kotlin.concurrent.thread{}` sudah langsung jalan, jangan `.start()` lagi; (3) `java.net.URL` tidak mengenal `udp://` — urai manual; (4) scanner bencode wajib maju (`pos++`) kalau tidak = infinite loop/OOM; (5) retry piece harus reset tracking per-blok, bukan hitung byte (duplikat bikin hash "lolos" prematur).
-- **Belum (rilis berikutnya)**: UI pilih berkas `.torrent` (Android: SAF → salin ke app; desktop: file chooser + drag), magnet/BEP 9, DHT, PEX, multi-file, enkripsi/utp, seeding opsional. Uji nyata torrent publik (butuh jaringan + izin) belum dilakukan.
+- **Belum (rilis berikutnya)**: PEX, tabel routing penuh / PE exchange (walking DHT), enkripsi/utp, seeding opsional. Uji nyata torrent publik (butuh jaringan + izin) belum dilakukan.
 
 ## Torrent — UI pilih berkas (20 Des 2026, belum rilis)
 
@@ -177,6 +178,13 @@ Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu ba
 - **Batas jujur**: tabel routing penuh + PE exchange (menjelajah node) belum — compact node info respons tidak membawa IP (BEP 5), walking butuh routing table yang tumbuh dari PE exchange; terdokumentasi di kode. `announce_peer` dilewati (download-only, tanpa seeding).
 - **Uji core 21/21**: node KRPC palsu (get_peers → peer tetap), magnet tanpa `tr=` end-to-end lewat DHT (DONE + file identik + bit BEP 10), ERROR jujur bila bootstrap DHT mati.
 - **Bootstrap publik**: dht.libtorrent.org:2501, dht.transmissionbt.com:6881, router.bittorrent.com:6881 (data, bisa diganti untuk uji offline). Uji jaringan nyata belum dilakukan (lingkungan offline).
+
+## Torrent — multi-file pohon folder (20 Des 2026, belum rilis)
+
+- **Parse**: kunci `files` torrent (list `{length, path[]}`) → `TorrentInfo.fileEntries` dengan offset kumulatif dalam aliran piece kontigu; segmen path disanitasi (`..`/karakter terlarang dibuang/batasi) — path jahat dari torrent tidak bisa kabur dari folder unduhan.
+- **Simpan**: part file tetap satu berkas kontigu (resume + sekuens tak berubah); saat 100%, `Engine.saveTreeToDownloads` memotong part per entri lewat metode Platform baru `storeTree`: desktop = folder `Download/<kategori>/<nama torrent>/<path>`; Android = MediaStore per-file di `Download/KilatDown/<kategori>/<nama>/<path>`. UI: tombol Buka pada task multi-file membuka folder (desktop) / menampilkan jalur folder (Android).
+- **Uji core 21/21**: E2E dua berkas (satu di subfolder) lintas piece → DONE, `a.bin` + `sub/b.bin` identik byte-per-byte dengan sumber, part file dihapus.
+- **Jebakan**: `TreeEntry` lives di package core — platform desktop butuh import eksplisit (compose desktop beda package).
 
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

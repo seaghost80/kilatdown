@@ -1160,7 +1160,6 @@ object Engine {
                 }
             }
             val parsed = TorrentInfo.parse(metaBytes)
-            if (!parsed.singleFile) throw RuntimeException("Torrent multi-berkas belum didukung di versi ini")
             info = parsed
             announceUrls = parsed.announceUrls
         }
@@ -1235,11 +1234,22 @@ object Engine {
         runCatching { announcePeers(announceUrls, info.infoHash, peerId, info.totalLength, 0L, "completed") }
         task.transientDone = info.totalLength
         task.torrentDone = null
-        val saved = saveToDownloads(task, part)
+        val saved = if (info.singleFile) saveToDownloads(task, part)
+        else saveTreeToDownloads(task, part, info)
         task.savedPath = saved
         task.status = Status.DONE
         task.speedBps = 0.0
         onChange(task)
+    }
+
+    /** Torrent multi-file: potong part file kontigu ke pohon folder lewat platform
+     *  (desktop: folder di downloadRoot; Android: MediaStore per-file subfolder). */
+    private fun saveTreeToDownloads(task: DownloadTask, part: File, info: TorrentInfo): String {
+        val folder = (task.fileName.ifBlank { info.name }).take(120)
+            .replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_")
+        if (info.fileEntries.isEmpty()) throw RuntimeException("Torrent multi-berkas tanpa daftar berkas")
+        val entries = info.fileEntries.map { it.copy(mime = guessMime(it.relPath)) }
+        return P.storeTree(folder, categoryFor(folder), entries, part)
     }
 
     /** Peer dari tracker; DHT (BEP 5) sebagai fallback saat tracker kosong/mati

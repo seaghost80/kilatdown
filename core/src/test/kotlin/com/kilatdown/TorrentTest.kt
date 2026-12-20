@@ -80,30 +80,67 @@ class TorrentTest {
         assertContentEquals(md.digest(), info.pieceHashes[0])
     }
 
-    @Test fun multiFileDitolakDenganJujur() {
-        val fx = fixture(total = 1000, pieceLength = 512, name = "folder")
-        val infoMap = linkedMapOf<String, Any?>(
-            "name" to "folder",
-            "piece length" to 512L,
-            "pieces" to fx.infoMap["pieces"],
-            "files" to listOf(mapOf("length" to 1000L, "path" to listOf("a.bin")))
-        )
-        val torrent = benc(linkedMapOf("announce" to "http://127.0.0.1:1/announce", "info" to infoMap))
-        val parsed = TorrentInfo.parse(torrent)
-        assertFalse(parsed.singleFile)
-        assertEquals(1000L, parsed.totalLength)
-        // di level Engine: task ERROR dengan pesan jelas
-        val dir = tempDir("multi")
+    @Test fun multiFileKePohonFolder() {
+        val dir = tempDir("multi-e2e")
         Kilat.platform = TestPlatform(dir)
-        val tf = File(dir, "multi.torrent").apply { writeBytes(torrent) }
-        val task = DownloadTask(url = tf.absolutePath, fileName = "")
-        val latch = CountDownLatch(1)
-        var err: String? = null
-        Engine.start(task, 1) { t ->
-            if (t.status == Status.ERROR) { err = t.error; latch.countDown() }
+        Engine.Limiter.kbps = 0
+        val fx = fixtureMulti()
+        val seeder = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash)
+        FakeTracker(listOf("127.0.0.1" to seeder.port)).use { tracker ->
+            val torrent = benc(
+                linkedMapOf(
+                    "announce" to "http://127.0.0.1:${tracker.port}/announce",
+                    "info" to fx.infoMap
+                )
+            )
+            val tf = File(dir, "multi.torrent").apply { writeBytes(torrent) }
+            val task = DownloadTask(url = tf.absolutePath, fileName = "")
+            val latch = CountDownLatch(1)
+            Engine.start(task, 2) { t ->
+                if (t.status == Status.DONE || t.status == Status.ERROR) latch.countDown()
+            }
+            assertTrue(latch.await(60, TimeUnit.SECONDS), "status=${task.status} err=${task.error}")
+            assertEquals(Status.DONE, task.status, task.error)
+            val base = File(task.savedPath!!)
+            assertTrue(base.isDirectory, "savedPath harus folder pohon")
+            assertEquals("folderku", base.name)
+            val a = File(base, "a.bin")
+            val b = File(base, "sub" + File.separator + "b.bin")
+            assertTrue(a.exists(), "a.bin harus ada")
+            assertTrue(b.exists(), "sub/b.bin harus ada")
+            assertContentEquals(fx.content.copyOfRange(0, 100_000), a.readBytes())
+            assertContentEquals(fx.content.copyOfRange(100_000, 150_000), b.readBytes())
         }
-        assertTrue(latch.await(15, TimeUnit.SECONDS), "task multi-file harus ERROR")
-        assertTrue(err!!.contains("multi-berkas"), "pesan: $err")
+        seeder.close()
+    }
+
+    /** Torrent multi-file: dua berkas (satu di subfolder) lintas aliran piece kontigu. */
+    private fun fixtureMulti(): Fixture {
+        val a = ByteArray(100_000) { ((it * 17 + 3) % 251).toByte() }
+        val b = ByteArray(50_000) { ((it * 29 + 11) % 251).toByte() }
+        val content = a + b
+        val pieceLength = 65_536
+        val pieces = ByteArrayOutputStream()
+        val md = MessageDigest.getInstance("SHA-1")
+        var off = 0
+        while (off < content.size) {
+            val end = minOf(off + pieceLength, content.size)
+            md.update(content, off, end - off)
+            pieces.write(md.digest())
+            md.reset()
+            off = end
+        }
+        val infoMap = linkedMapOf<String, Any?>(
+            "name" to "folderku",
+            "piece length" to pieceLength.toLong(),
+            "pieces" to pieces.toByteArray(),
+            "files" to listOf(
+                mapOf("length" to a.size.toLong(), "path" to listOf("a.bin")),
+                mapOf("length" to b.size.toLong(), "path" to listOf("sub", "b.bin"))
+            )
+        )
+        val infoHash = sha1(benc(infoMap))
+        return Fixture(content, pieceLength, infoMap, infoHash)
     }
 
     @Test fun magnetTanpaTrackerGagalJujurTanpaDht() {
@@ -470,6 +507,28 @@ private class TestPlatform(dir: File) : Platform {
         source.copyTo(target, overwrite = true)
         source.delete()
         return target.absolutePath
+    }
+    override fun storeTree(folderName: String, category: String, entries: List<TreeEntry>, source: File): String {
+        val base = File(downloadsDir, folderName).apply { mkdirs() }
+        RandomAccessFile(source, "r").use { raf ->
+            for (e in entries) {
+                val out = File(base, e.relPath.replace('/', File.separatorChar))
+                out.parentFile?.mkdirs()
+                raf.seek(e.offset)
+                val buf = ByteArray(1 shl 20)
+                out.outputStream().use { os ->
+                    var left = e.length
+                    while (left > 0) {
+                        val n = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n <= 0) break
+                        os.write(buf, 0, n)
+                        left -= n
+                    }
+                }
+            }
+        }
+        source.delete()
+        return base.absolutePath
     }
     override fun mux(video: File, audio: File, outDir: File, baseName: String) =
         MuxResult(File(outDir, "$baseName.mp4"), "mp4")

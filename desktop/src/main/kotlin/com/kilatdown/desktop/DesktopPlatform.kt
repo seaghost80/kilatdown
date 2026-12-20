@@ -7,7 +7,9 @@ import com.kilatdown.MediaSniff
 import com.kilatdown.MuxResult
 import com.kilatdown.Platform
 import com.kilatdown.Prefs
+import com.kilatdown.TreeEntry
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
@@ -109,6 +111,29 @@ class DesktopPlatform(private val onQueue: () -> Unit) : Platform {
             source.delete()
         }
         return dest.absolutePath
+    }
+
+    override fun storeTree(folderName: String, category: String, entries: List<TreeEntry>, source: File): String {
+        val base = File(downloadRoot(), category).resolve(folderName).apply { mkdirs() }
+        RandomAccessFile(source, "r").use { raf ->
+            for (e in entries) {
+                val out = File(base, e.relPath.replace('/', File.separatorChar))
+                out.parentFile?.mkdirs()
+                raf.seek(e.offset)
+                val buf = ByteArray(1 shl 20)
+                out.outputStream().use { os ->
+                    var left = e.length
+                    while (left > 0) {
+                        val n = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n <= 0) break
+                        os.write(buf, 0, n)
+                        left -= n
+                    }
+                }
+            }
+        }
+        source.delete()
+        return base.absolutePath
     }
 
     override fun mux(video: File, audio: File, outDir: File, baseName: String): MuxResult {

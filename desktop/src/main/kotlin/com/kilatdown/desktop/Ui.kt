@@ -235,6 +235,8 @@ object Aksi {
     fun bukaHasil(t: DownloadTask, k: Keadaan) {
         val f = t.savedPath?.let(::File)
         if (f == null || !f.exists()) { k.pesan = "Berkas tidak ditemukan (dipindah atau dihapus?)"; return }
+        // torrent multi-file: savedPath adalah folder pohon
+        if (f.isDirectory) { Sistem.tampilkanDiFolder(f); return }
         if (!Sistem.buka(f)) k.pesan = "Tidak ada aplikasi untuk membuka berkas ini"
     }
 
