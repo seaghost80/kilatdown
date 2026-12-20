@@ -758,8 +758,9 @@ object Engine {
                 val aExt = if (aMime != null && (aMime.contains("webm") || aMime.contains("opus") || aMime.contains("vorbis"))) ".webm"
                     else if (aMime != null && (aMime.contains("mp4") || aMime.contains("aac"))) ".m4a" else ".bin"
                 Log.w(TAG, "mux YouTube gagal -> simpan terpisah", muxErr)
-                task.savedPath = saveNamed("$base (audio)$aExt", temps[1], task)
-                saveNamed("$base (video)$vExt", temps[0], task)
+                // tombol Buka harus membuka VIDEO-nya, bukan audio (dulu savedPath = berkas audio)
+                saveNamed("$base (audio)$aExt", temps[1], task)
+                task.savedPath = saveNamed("$base (video)$vExt", temps[0], task)
                 task.error = "Penggabungan gagal (${muxErr.message}); video & audio disimpan terpisah"
                 task.status = Status.DONE
                 task.speedBps = 0.0

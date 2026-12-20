@@ -713,17 +713,47 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Tersimpan di folder $path", Toast.LENGTH_LONG).show()
             return
         }
-        val uri = if (path.startsWith("content://")) Uri.parse(path)
+        val asli = if (path.startsWith("content://")) Uri.parse(path)
         else Uri.fromFile(java.io.File(path))
-        val mime = Engine.guessMime(t.fileName)
-        try {
-            startActivity(
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, mime)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            )
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "Tidak ada aplikasi untuk membuka file ini", Toast.LENGTH_SHORT).show()
+        // jenis yang benar-benar tercatat di MediaStore lebih dipercaya daripada tebakan dari nama
+        val mime = runCatching { contentResolver.getType(asli) }.getOrNull()
+            ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: Engine.guessMime(t.fileName)
+        // Laporan jhony 21 Des (OPPO): pemutar terbuka tapi GAGAL memutar video YouTube, padahal dari folder bisa.
+        // Sebagian pemutar bawaan tak sanggup membaca URI koleksi Unduhan (content://media/…/downloads/ID);
+        // ID yang sama berlaku di koleksi Video/Audio/Gambar MediaStore -> coba URI itu dulu, lalu URI asli.
+        val calon = listOfNotNull(mediaUri(asli, mime), asli).distinct()
+        for (uri in calon) {
+            try {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, mime)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                )
+                return
+            } catch (_: ActivityNotFoundException) {
+            } catch (_: SecurityException) {
+            } catch (_: android.os.FileUriExposedException) {
+            }
         }
+        Toast.makeText(this, "Tidak ada aplikasi untuk membuka file ini", Toast.LENGTH_SHORT).show()
+    }
+
+    /** URI koleksi media (Video/Audio/Gambar) untuk entri koleksi Unduhan MediaStore; null bila tak berlaku. */
+    private fun mediaUri(uri: Uri, mime: String): Uri? {
+        if (uri.scheme != "content" || uri.authority != android.provider.MediaStore.AUTHORITY) return null
+        if (!uri.pathSegments.contains("downloads")) return null
+        val id = runCatching { android.content.ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0 } ?: return null
+        val koleksi = when {
+            mime.startsWith("video/") -> android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            mime.startsWith("audio/") -> android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            mime.startsWith("image/") -> android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            else -> return null
+        }
+        val u = android.content.ContentUris.withAppendedId(koleksi, id)
+        // pastikan entri itu memang terlihat di koleksi tsb (media_type cocok)
+        val ada = runCatching { contentResolver.query(u, arrayOf(android.provider.BaseColumns._ID), null, null, null)?.use { it.count > 0 } }
+            .getOrNull() == true
+        return if (ada) u else null
     }
 }
