@@ -153,5 +153,14 @@ Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu ba
 - **Jebakan yang ketemu saat uji** (terdokumentasi biar tidak terulang): (1) handshake two-way harus *kirim dulu baru baca* — dua-duanya baca dulu = deadlock sampai soTimeout; (2) `kotlin.concurrent.thread{}` sudah langsung jalan, jangan `.start()` lagi; (3) `java.net.URL` tidak mengenal `udp://` — urai manual; (4) scanner bencode wajib maju (`pos++`) kalau tidak = infinite loop/OOM; (5) retry piece harus reset tracking per-blok, bukan hitung byte (duplikat bikin hash "lolos" prematur).
 - **Belum (rilis berikutnya)**: UI pilih berkas `.torrent` (Android: SAF → salin ke app; desktop: file chooser + drag), magnet/BEP 9, DHT, PEX, multi-file, enkripsi/utp, seeding opsional. Uji nyata torrent publik (butuh jaringan + izin) belum dilakukan.
 
+## Torrent — UI pilih berkas (20 Des 2026, belum rilis)
+
+- **Android**: tombol netral **"Berkas .torrent…"** di dialog Tambah → SAF `OpenDocument` → salin ke `filesDir/torrents/t_<uuid>.torrent` (URI content kehilangan izin setelah restart; salinan membuat jeda/lanjut aman; batas 16 MB) → task dibuat dengan url path lokal → `DownloadService.start`.
+- **Desktop**: menu ⋮ → **"Tambah berkas torrent…"** → `JFileChooser` (filter `*.torrent`) → salin ke `workDir/torrents/` → task → `Antrian.kick()`.
+- **Kedua platform**: salinan `.torrent` ikut terhapus saat task dihapus (`Repo.remove` membersihkan `workDir/torrents/`); berkas di luar folder itu tidak disentuh.
+- **Uji desktop end-to-end terverifikasi** (Xvfb :91 + robot klik + harness tracker/seeder palsu localhost, tanpa internet): menu terbuka → chooser terbuka dengan filter torrent → path diketik → Open → task berjalan → 16/16 piece terlayani sekuensial → `~/Downloads/KilatDown/Lainnya/tes.bin` 4.194.304 byte dengan SHA-256 identik sumber; UI menampilkan "tes.bin — Selesai — 4.0 MB".
+- **APK Android debug ter-build** berisi UI torrent. **E2E perangkat tertunda**: minipc tanpa izin KVM (`/dev/kvm` milik root:kvm, user di luar grup; emulator menolak TCG) dan sudo interaktif. Opsi: `sudo gpasswd -a jhony kvm` lalu logout/login, atau pasang APK di OPPO Reno10 langsung.
+- **Jebakan harness yang ketemu** (terdokument biar tidak terulang): peer_id handshake **wajib 20 byte** — 16 byte menggeser baca handshake klien sehingga framing pesan berikutnya hancur ("panjang pesan aneh"); clipboard X mati bersama JVM yang men-set-nya (tanpa clipmanager) → ketik karakter mentah via `Robot`.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

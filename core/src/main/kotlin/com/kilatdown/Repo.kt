@@ -58,7 +58,16 @@ object Repo {
 
     fun remove(id: String) {
         ensureLoaded()
-        synchronized(this) { tasks.removeAll { it.id == id } }
+        val t = synchronized(this) {
+            val found = tasks.firstOrNull { it.id == id }
+            tasks.removeAll { it.id == id }
+            found
+        }
+        // salinan berkas .torrent (workDir/torrents) ikut dihapus bersama task-nya
+        if (t != null) {
+            val pref = Kilat.platform.workDir.absolutePath + "/torrents/"
+            if (t.url.startsWith(pref)) runCatching { java.io.File(t.url).delete() }
+        }
         persist(force = true)
     }
 

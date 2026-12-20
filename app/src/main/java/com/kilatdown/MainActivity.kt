@@ -36,6 +36,13 @@ class MainActivity : AppCompatActivity() {
     private val notifPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* lanjut saja */ }
 
+    /** Pemilih berkas .torrent (SAF). Hasil disalin ke workDir/torrents — URI content
+     *  kehilangan izin setelah restart, salinan membuat jeda/lanjut aman. */
+    private val pilihTorrentLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let { terimaBerkasTorrent(it) }
+        }
+
     private val refreshListener: (List<DownloadTask>) -> Unit = { tasks ->
         runOnUiThread { render(tasks) }
     }
@@ -427,6 +434,9 @@ class MainActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.add_title)
             .setView(view)
+            .setNeutralButton(R.string.btn_pilih_torrent) { _, _ ->
+                pilihTorrentLauncher.launch(arrayOf("*/*"))
+            }
             .setPositiveButton(R.string.btn_add) { _, _ ->
                 // Batch: satu URL per baris; lewati yang duplikat masih aktif
                 val qTok = when (spinQ.selectedItemPosition) {
@@ -443,6 +453,36 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
+    }
+
+    /** Salin berkas .torrent hasil SAF ke workDir/torrents lalu jadikan task unduhan.
+     *  Engine membaca path lokal; verifikasi metainfo terjadi di mesin (pesan jujur
+     *  bila berkas bukan .torrent sahih). */
+    private fun terimaBerkasTorrent(uri: Uri) {
+        try {
+            val dir = java.io.File(filesDir, "torrents").apply { mkdirs() }
+            val target = java.io.File(dir, "t_${java.util.UUID.randomUUID()}.torrent")
+            val input = contentResolver.openInputStream(uri)
+                ?: throw RuntimeException("berkas tidak bisa dibaca")
+            input.use { ins ->
+                target.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > 16 * 1024 * 1024) throw RuntimeException("berkas terlalu besar (>16 MB)")
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            Repo.add(DownloadTask(url = target.absolutePath, fileName = ""))
+            Toast.makeText(this, "Torrent ditambahkan — mulai mengunduh", Toast.LENGTH_SHORT).show()
+            DownloadService.start(this)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Gagal menyalin berkas torrent: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Dialog jadwal per-task: tanggal+waktu mulai otomatis; netral = hapus jadwal. */

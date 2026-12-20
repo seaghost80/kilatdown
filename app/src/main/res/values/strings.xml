@@ -6,6 +6,7 @@
     <string name="hint_url_batch">Tempel URL di sini — satu per baris untuk banyak file</string>
     <string name="hint_name">Nama file (opsional)</string>
     <string name="btn_add">Tambah</string>
+    <string name="btn_pilih_torrent">Berkas .torrent…</string>
     <string name="btn_cancel">Batal</string>
     <string name="menu_connections">Jumlah koneksi</string>
     <string name="menu_pause_all">Jeda semua</string>

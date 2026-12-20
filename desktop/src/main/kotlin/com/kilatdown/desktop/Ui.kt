@@ -205,6 +205,24 @@ object Aksi {
         return n
     }
 
+    /** Tambah unduhan dari berkas .torrent lokal: disalin ke workDir/torrents supaya
+     *  jeda/lanjut tetap aman bila berkas asli dipindah/dihapus. Return pesan galat
+     *  atau null bila sukses. */
+    fun tambahBerkasTorrent(f: File): String? {
+        if (!f.exists() || !f.isFile) return "Berkas tidak ditemukan"
+        if (f.length() > 16L shl 20) return "Berkas .torrent terlalu besar (>16 MB)"
+        return try {
+            val dir = File(platform.workDir, "torrents").apply { mkdirs() }
+            val target = File(dir, "t_${java.util.UUID.randomUUID()}.torrent")
+            f.inputStream().use { ins -> target.outputStream().use { ins.copyTo(it) } }
+            Repo.add(DownloadTask(url = target.absolutePath, fileName = ""))
+            Antrian.kick()
+            null
+        } catch (e: Exception) {
+            "Gagal menyalin berkas torrent: ${e.message}"
+        }
+    }
+
     fun utama(id: String, k: Keadaan) {
         val t = Repo.find(id) ?: return
         when (t.status) {
@@ -335,6 +353,7 @@ private fun BilahAtas(k: Keadaan) {
                 MenuItem("Batas kecepatan…") { menu = false; k.dialog = Dialog.Kecepatan }
                 MenuItem("Jumlah koneksi…") { menu = false; k.dialog = Dialog.Koneksi }
                 MenuItem("Folder unduhan…") { menu = false; pilihFolder(k) }
+                MenuItem("Tambah berkas torrent…") { menu = false; pilihTorrentBerkas(k) }
                 MenuItem("Integrasi browser…") { menu = false; k.dialog = Dialog.Browser }
                 MenuItem("Buka folder unduhan") { menu = false; Sistem.tampilkanDiFolder(Aksi.platform.downloadRoot()) }
                 DropdownMenuItem(
@@ -367,6 +386,17 @@ private fun pilihFolder(k: Keadaan) {
         Aksi.platform.setDownloadRoot(fc.selectedFile)
         k.folder = fc.selectedFile.absolutePath
         k.pesan = "Unduhan berikutnya disimpan di ${fc.selectedFile.absolutePath}"
+    }
+}
+
+private fun pilihTorrentBerkas(k: Keadaan) {
+    val fc = javax.swing.JFileChooser().apply {
+        dialogTitle = "Pilih berkas .torrent untuk KilatDown"
+        fileFilter = javax.swing.filechooser.FileNameExtensionFilter("Berkas torrent (*.torrent)", "torrent")
+    }
+    if (fc.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+        val err = Aksi.tambahBerkasTorrent(fc.selectedFile)
+        k.pesan = err ?: "Torrent ditambahkan — mulai mengunduh"
     }
 }
 

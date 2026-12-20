@@ -273,6 +273,25 @@ class TorrentTest {
         }
     }
 
+    @Test fun repoRemoveMenghapusSalinanTorrent() {
+        val dir = tempDir("repo")
+        val plat = TestPlatform(dir)
+        Kilat.platform = plat
+        val dirT = File(plat.workDir, "torrents").apply { mkdirs() }
+        val f = File(dirT, "t_uji.torrent").apply { writeBytes("abc".toByteArray()) }
+        val task = DownloadTask(url = f.absolutePath, fileName = "")
+        Repo.add(task)
+        assertTrue(f.exists(), "salinan harus ada sebelum remove")
+        Repo.remove(task.id)
+        assertFalse(f.exists(), "salinan .torrent harus ikut terhapus bersama task")
+        // URL di luar folder torrents tidak boleh disentuh
+        val luar = File(dir, "lain.torrent").apply { writeBytes("abc".toByteArray()) }
+        val t2 = DownloadTask(url = luar.absolutePath, fileName = "")
+        Repo.add(t2)
+        Repo.remove(t2.id)
+        assertTrue(luar.exists(), "berkas di luar torrents/ bukan milik engine")
+    }
+
     @Test fun peerSebagianPunyaSemuaPieceTetapSelesai() {
         val dir = tempDir("sebagian")
         Kilat.platform = TestPlatform(dir)
