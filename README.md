@@ -72,7 +72,12 @@ Kuncinya ada di **segmentasi dinamis**: koneksi yang lambat tidak dibiarkan mena
 
 ## Unduh
 
-APK ada di halaman [**Releases**](../../releases). Saat ini masih build *debug*, butuh Android 13 ke atas.
+APK ada di halaman [**Releases**](../../releases), bertanda tangan resmi Seaghost Creative. Butuh Android 13 ke atas.
+
+Sidik jari sertifikat (SHA-256), untuk memastikan APK asli:
+```
+3A:B9:27:15:59:40:C7:7C:1B:33:59:23:69:81:0E:23:3C:02:75:F3:81:B0:7A:61:D3:A4:62:1F:4A:B6:63:E5
+```
 
 > Semua fitur sudah diuji di emulator Android 14. Uji di perangkat nyata sedang berjalan.
 
@@ -85,7 +90,7 @@ git clone https://github.com/seaghost80/kilatdown.git
 cd kilatdown
 echo "sdk.dir=/path/ke/android-sdk" > local.properties
 gradle assembleDebug
-# hasil: app/build/outputs/apk/debug/app-debug.apk
+# hasil: app/build/outputs/apk/debug/app-debug.apk (paket com.seaghostcreative.kilatdown.debug)
 ```
 
 ## Struktur kode
@@ -115,7 +120,15 @@ KilatDown menolak mengunduh dari **Layar Rumah**, server media pribadi Seaghost 
 
 ## Lisensi
 
-[GPL-3.0-or-later](LICENSE). KilatDown memakai [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0) tanpa modifikasi.
+Copyright © 2026 Seaghost Creative.
+
+KilatDown adalah perangkat lunak bebas di bawah [GPL-3.0-or-later](LICENSE), **dengan syarat tambahan** sesuai pasal 7 GPL-3.0 (lengkapnya di [`NOTICE`](NOTICE)):
+
+- **Kredit wajib.** App turunan harus tetap menampilkan *"Based on KilatDown by Seaghost Creative"* beserta tautan repo ini di layar Tentang atau tempat yang setara.
+- **Tandai versi ubahan.** Versi yang diubah tidak boleh mengaku sebagai KilatDown asli atau produk Seaghost Creative.
+- **Nama dan logo tidak ikut dilisensikan.** Nama "KilatDown", nama "Seaghost Creative", dan logo Panah Neon tidak boleh dipakai sebagai nama atau ikon app turunan. App turunan yang dibagikan wajib memakai nama dan ikon sendiri.
+
+KilatDown memakai [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0) tanpa modifikasi.
 
 ---
 

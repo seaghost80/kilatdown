@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Seaghost Creative. Lihat berkas NOTICE untuk syarat tambahan (kredit & nama/logo).
+
 package com.kilatdown
 
 import android.Manifest
@@ -279,7 +282,8 @@ class MainActivity : AppCompatActivity() {
                 "Pengunduh cepat untuk Android, lahir dari membedah Internet Download Manager.\n\n" +
                 "Seaghost Creative · Reverse Engineering Lab #001\n" +
                 "Made in silence, loud in use.\n\n" +
-                "Perangkat lunak bebas, GPL-3.0-or-later.\n" +
+                "© 2026 Seaghost Creative\n" +
+                "Perangkat lunak bebas, GPL-3.0-or-later dengan syarat tambahan (lihat NOTICE).\n" +
                 "Memakai NewPipeExtractor (GPL-3.0).\n\n" +
                 "github.com/seaghost80/kilatdown"
             )

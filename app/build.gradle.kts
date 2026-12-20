@@ -1,3 +1,12 @@
+import java.util.Properties
+
+// Sandi keystore dibaca dari ~/kunci/kilatdown.keystore.txt (KEYSTORE=, ALIAS=, SANDI=).
+// TIDAK ada rahasia di repo: tanpa berkas itu, build release tetap jalan tapi tak bertanda tangan.
+val kunci = Properties().apply {
+    val f = File(System.getProperty("user.home"), "kunci/kilatdown.keystore.txt")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,16 +17,34 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.kilatdown"
+        applicationId = "com.seaghostcreative.kilatdown"
         minSdk = 33   // syarat NewPipeExtractor tanpa desugaring (README v0.27)
         targetSdk = 34
         versionCode = 7
         versionName = "0.6.1"
     }
 
+    signingConfigs {
+        create("rilis") {
+            val ks = kunci.getProperty("KEYSTORE")
+            if (ks != null) {
+                storeFile = file(ks.replaceFirst("~", System.getProperty("user.home")))
+                storePassword = kunci.getProperty("SANDI")
+                keyAlias = kunci.getProperty("ALIAS")
+                keyPassword = kunci.getProperty("SANDI")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (kunci.getProperty("KEYSTORE") != null) signingConfig = signingConfigs.getByName("rilis")
+        }
+        debug {
+            applicationIdSuffix = ".debug"   // bisa terpasang berdampingan dengan versi rilis
         }
     }
     compileOptions {

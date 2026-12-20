@@ -74,5 +74,8 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 - **Penjaga konten** (`Guard.kt`): Layar Rumah ditolak lewat domain, pola alamat stream, dan sidik jari jawaban 401 "perlu PIN"; dicek saat tambah, saat mulai, dan pada URL akhir sesudah redirect. Bukti e2e: domain & pola alamat ditolak saat tambah, sidik jari 401 dari server asli → task ERROR dengan pesan pelindung, URL kontrol tetap DONE.
 - Bug ikut beres: **judul menu kosong** (atribut `title`/`showAsAction` tanpa namespace — inilah sebab "popup overflow tak ter-render" di v0.2, bukan artefak GPU); **intent ADD_URL beruntun hilang diam-diam** (Android menganggap intent sama → hanya bawa task ke depan) dan layar bertumpuk → `launchMode="singleTop"` + `onNewIntent` menangani ADD_URL & Bagikan.
 
+- **Rilis bertanda tangan**: keystore Seaghost Creative (RSA 4096, s/d 2054; kunci yang sama akan dipakai untuk Play), nama paket `com.seaghostcreative.kilatdown` (debug: `.debug`, bisa berdampingan). R8 + shrink resources: APK 16 MB → 4,3 MB; aturan keep NewPipe/Rhino terbukti: ekstraksi YouTube di build rilis tetap jalan.
+- **Lisensi**: GPL-3.0-or-later + syarat tambahan pasal 7 di `NOTICE` (kredit wajib di layar Tentang, tandai versi ubahan, nama/logo tidak dilisensikan); kepala SPDX + hak cipta di tiap berkas kode.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.
