@@ -18,3 +18,6 @@ captures/
 
 # OS
 .DS_Store
+
+# Catatan lokal (berisi jalur internal)
+SERAH-TERIMA.md
