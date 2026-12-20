@@ -1,0 +1,17 @@
+Integrasi browser untuk KilatDown Windows & Linux.
+
+- **Ekstensi browser** (Chrome, Edge, Brave, Firefox): unduhan dari browser otomatis diambil alih KilatDown, menu klik kanan "Download dengan KilatDown", dan tombol **"Download video"** yang melayang di atas video (YouTube dan stream HLS)
+- Cookie dan Referer dari browser ikut terbawa, jadi tautan yang butuh login tetap bisa diunduh
+- Menu ⋮ → *Integrasi browser…* untuk menyalakan/mematikan. Aplikasi hanya menerima kiriman dari ekstensi di komputer yang sama (127.0.0.1)
+
+Cara memasang ekstensi: lihat `ekstensi/README.md` di repo.
+
+**Berkas**
+- Windows 10/11: `KilatDown-0.8.0-windows-x64.msi` (tanpa hak admin, pasang di atas versi lama) atau `…-portable.zip`
+- Ubuntu/Debian: `kilatdown_0.8.0_amd64.deb` → `sudo apt install ./kilatdown_0.8.0_amd64.deb`
+- Linux lain: `KilatDown-0.8.0-linux-x64.tar.gz`, jalankan `KilatDown/bin/KilatDown`
+- Ekstensi browser: `KilatDown-ekstensi-0.8.0.zip`
+
+Cocokkan hash berkas dengan `SHA256SUMS-*.txt`.
+
+© 2026 Seaghost Creative · GPL-3.0-or-later dengan syarat tambahan (lihat NOTICE).

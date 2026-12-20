@@ -85,6 +85,8 @@ Versi desktop memakai mesin unduh yang sama (modul `core`). Unduh dari [**Releas
 
 Hasil unduhan masuk ke `Unduhan/KilatDown/<kategori>` (bisa diganti di menu). Pasang **ffmpeg** (opsional) agar video YouTube resolusi tinggi berformat WebM ikut tergabung jadi satu berkas; tanpa ffmpeg KilatDown memilih format MP4. Tambah unduhan dari terminal: `KilatDown "https://contoh.com/berkas.zip"`.
 
+**Integrasi browser** (desktop 0.8.0+): pasang ekstensi KilatDown di Chrome/Edge/Brave/Firefox. Unduhan dari browser diambil alih KilatDown, ada menu klik kanan, dan tombol **"Download video"** melayang di atas video (YouTube & HLS). Cara pasang: [`ekstensi/README.md`](ekstensi/README.md).
+
 ## Unduh (Android)
 
 APK ada di halaman [**Releases**](../../releases), bertanda tangan resmi Seaghost Creative. Butuh Android 13 ke atas.

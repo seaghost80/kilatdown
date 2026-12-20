@@ -8,7 +8,7 @@ plugins {
 }
 
 // Versi desktop terpisah dari versionName Android; tag rilisnya "desktop-vX.Y.Z".
-val versiDesktop = "0.7.1"
+val versiDesktop = "0.8.0"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -53,8 +53,8 @@ compose.desktop {
             vendor = "Seaghost Creative"
             copyright = "© 2026 Seaghost Creative. GPL-3.0-or-later + syarat tambahan (NOTICE)."
             licenseFile.set(rootProject.file("LICENSE"))
-            // java.net.http tidak dipakai; modul yang dibutuhkan NewPipe/Rhino & TLS:
-            modules("java.naming", "java.net.http", "java.scripting", "jdk.crypto.ec", "java.sql", "jdk.unsupported")
+            // Modul yang dibutuhkan NewPipe/Rhino & TLS, plus jdk.httpserver untuk jembatan ekstensi browser:
+            modules("java.naming", "java.net.http", "java.scripting", "jdk.crypto.ec", "java.sql", "jdk.unsupported", "jdk.httpserver")
 
             windows {
                 iconFile.set(project.file("ikon/kilatdown.ico"))

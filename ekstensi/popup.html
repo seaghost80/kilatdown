@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Copyright (C) 2026 Seaghost Creative. Lihat berkas NOTICE untuk syarat tambahan (kredit & nama/logo). -->
+<html lang="id"><head><meta charset="utf-8">
+<style>
+  body { width: 320px; margin: 0; padding: 14px; background: #0B1220; color: #E8F5EE;
+         font: 13px/1.4 system-ui, "Segoe UI", Ubuntu, sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  header img { width: 36px; height: 36px; }
+  h1 { font-size: 16px; margin: 0; }
+  #status { font-size: 12px; color: #9FB3A8; }
+  #status.ok { color: #2BE08A; } #status.mati { color: #FF8A8A; }
+  label { display: flex; align-items: center; gap: 8px; margin: 8px 0; cursor: pointer; }
+  textarea { width: 100%; box-sizing: border-box; height: 64px; background: #111a2b; color: #E8F5EE;
+             border: 1px solid #2a3550; border-radius: 6px; font: 12px ui-monospace, monospace; padding: 6px; }
+  small { color: #8b98ad; }
+  button { margin-top: 8px; width: 100%; padding: 8px; border: 0; border-radius: 6px; background: #2BE08A;
+           color: #05210f; font-weight: 700; cursor: pointer; }
+  #izin { display: none; background: #FFB547; }
+  a { color: #2BE08A; }
+  footer { margin-top: 10px; font-size: 11px; color: #6f7c92; }
+</style></head>
+<body>
+  <header><img src="ikon/ikon-48.png" alt=""><div><h1>KilatDown</h1><div id="status">Memeriksa aplikasi…</div></div></header>
+  <button id="izin">Izinkan akses situs (wajib di Firefox)</button>
+  <label><input type="checkbox" id="tangkap"> Ambil alih unduhan browser</label>
+  <label><input type="checkbox" id="tombolVideo"> Tombol "Download video" di atas video</label>
+  <div><small>Jenis berkas yang diambil alih (pisahkan spasi, <code>*</code> = semua):</small></div>
+  <textarea id="jenis" spellcheck="false"></textarea>
+  <footer>Belum punya aplikasinya? <a href="https://github.com/seaghost80/kilatdown/releases" target="_blank">Unduh KilatDown untuk Windows &amp; Linux</a><br>© 2026 Seaghost Creative</footer>
+  <script src="popup.js"></script>
+</body></html>

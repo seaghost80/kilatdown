@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "KilatDown",
+  "short_name": "KilatDown",
+  "version": "0.8.0",
+  "description": "Kirim unduhan dan video dari browser ke aplikasi KilatDown (Windows & Linux).",
+  "author": "Seaghost Creative",
+  "homepage_url": "https://github.com/seaghost80/kilatdown",
+  "icons": {
+    "16": "ikon/ikon-16.png",
+    "32": "ikon/ikon-32.png",
+    "48": "ikon/ikon-48.png",
+    "128": "ikon/ikon-128.png"
+  },
+  "background": {
+    "service_worker": "latar.js",
+    "scripts": ["latar.js"]
+  },
+  "action": {
+    "default_title": "KilatDown",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "ikon/ikon-16.png",
+      "32": "ikon/ikon-32.png"
+    }
+  },
+  "permissions": [
+    "downloads",
+    "contextMenus",
+    "cookies",
+    "storage",
+    "webRequest",
+    "notifications"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["konten.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "kilatdown@seaghostcreative",
+      "strict_min_version": "121.0"
+    }
+  }
+}
