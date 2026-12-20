@@ -1,0 +1,126 @@
+<div align="center">
+
+<img src="docs/img/logo.svg" width="128" alt="Logo KilatDown">
+
+# KilatDown
+
+**Pengunduh cepat untuk Android, lahir dari membedah Internet Download Manager.**
+
+*Seaghost Creative · Reverse Engineering Lab · Proyek #001*
+
+![Versi](https://img.shields.io/badge/versi-0.6.1-1f6feb)
+![Android](https://img.shields.io/badge/Android-13%2B%20(API%2033)-3ddc84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7f52ff?logo=kotlin&logoColor=white)
+![Lisensi](https://img.shields.io/badge/lisensi-GPL--3.0-blue)
+
+</div>
+
+---
+
+## Ceritanya
+
+Internet Download Manager (IDM) terkenal cepat di Windows. Kami ingin tahu **kenapa**, lalu membawa caranya ke Android.
+
+Langkahnya dua:
+
+1. **Bedah.** Installer IDM resmi (`idman643build20.exe`) dibongkar secara *black-box*: struktur kontainer installer, header PE, tabel impor, RTTI C++, string, dan ekstensi browser yang dibawanya. Hasilnya peta fitur yang **bersandar pada bukti dari biner itu sendiri**, bukan tebakan. Baca lengkapnya di [`docs/BEDAH-IDM-REA.md`](docs/BEDAH-IDM-REA.md).
+2. **Bangun ulang.** Semua fitur KilatDown ditulis dari nol dalam Kotlin. Tidak ada satu baris pun kode IDM yang disalin atau didekompilasi. Yang diambil dari IDM hanyalah *gagasan* tentang fitur yang membuatnya cepat.
+
+## Temuan utama dari bedah IDM
+
+| Temuan | Bukti |
+|---|---|
+| Installer memakai kontainer buatan sendiri, bukan NSIS/Inno | Overlay 12,2 MB berisi rekaman `[header][zlib]`, diakhiri penanda `!--END FILE--!`; 188 anggota berhasil diekstrak |
+| Aplikasi inti C++ MFC (VS2008), 32-bit | `mfcm90.dll`, deskriptor RTTI ala MFC |
+| Tumpukan HTTP sendiri di atas WinSock + Schannel | Tidak ada WinINet/WinHTTP di impor statis; pesan galat WinSock tertanam |
+| Antrean, penjadwal, dan grabber situs adalah kelas inti | `CDownloadQueue`, `CSchedulerOfGrabberProject`, `UIDMGRABBER_PROJECTINFO` |
+| Integrasi browser per keluarga browser | Ekstensi Chrome (MV) + dua varian XUL Firefox di dalam installer |
+
+Kuncinya ada di **segmentasi dinamis**: koneksi yang lambat tidak dibiarkan menahan unduhan, sisa pekerjaannya dibelah dan diserahkan ke koneksi yang sehat. KilatDown menerapkan gagasan ini dengan mesin *work-stealing*.
+
+## Fitur KilatDown
+
+**Mesin unduh**
+- Unduhan paralel 1–16 koneksi dengan **chunk dinamis (work-stealing)**; *watchdog* memindahkan chunk yang macet ke koneksi lain
+- Lanjut unduh per chunk dengan **validasi ETag/Last-Modified** (lebih ketat dari IDM)
+- Verifikasi ukuran akhir + **SHA-256 otomatis** setelah selesai
+- Pembatas bandwidth global (token bucket), jeda/lanjutkan semua
+- Tahan *force-stop* dan reboot: unduhan lanjut sendiri, jeda yang disengaja tetap dihormati
+- IPv4 dipatok per soket, menghindari *timeout* IPv6 di jaringan seluler
+
+**Video**
+- Pengunduh **HLS/m3u8**: pilih varian terbaik, unduh segmen paralel, dukung `BYTERANGE` dan fMP4 (`EXT-X-MAP`), tolak DRM dengan pesan jelas
+- **YouTube** lewat NewPipeExtractor, termasuk rip playlist
+- **Penggabung MP4 buatan sendiri** (`Mp4Merger.kt`): video dan audio terpisah jadi satu berkas, mode progresif maupun CMAF/fMP4, tanpa ffmpeg
+- Pilihan kualitas 2160p…360p atau audio saja
+
+**Tampilan ala IDM**
+- Bilah alat dengan *Lanjutkan semua* / *Jeda semua*, ringkasan kecepatan total di bawah judul
+- Filter kategori (Semua · Berjalan · Belum selesai · Selesai · Video · Audio · Arsip · ...) dengan jumlah, pengganti pohon kategori IDM
+- Baris unduhan dengan ikon jenis berkas, ukuran, persen, kecepatan, dan sisa waktu
+- Tema terang dan gelap mengikuti sistem
+
+**Sehari-hari**
+- Kategori otomatis ke `Download/KilatDown/{Video,Audio,Arsip,Aplikasi,Dokumen,Gambar,...}`
+- Jadwal unduh sekali jalan atau berulang (harian/mingguan)
+- Header, cookie, dan User-Agent kustom per unduhan
+- Tambah banyak URL sekaligus, terima dari menu Bagikan, tawaran otomatis dari clipboard
+- Intent otomatisasi untuk Tasker/adb:
+  ```sh
+  adb shell am start -a com.kilatdown.ADD_URL --es url "https://contoh.com/berkas.zip" --es quality 720
+  ```
+
+## Unduh
+
+APK ada di halaman [**Releases**](../../releases). Saat ini masih build *debug*, butuh Android 13 ke atas.
+
+> Semua fitur sudah diuji di emulator Android 14. Uji di perangkat nyata sedang berjalan.
+
+## Build sendiri
+
+Butuh JDK 17+, Android SDK 34, dan Gradle 8.14 atau lebih baru.
+
+```sh
+git clone https://github.com/seaghost80/kilatdown.git
+cd kilatdown
+echo "sdk.dir=/path/ke/android-sdk" > local.properties
+gradle assembleDebug
+# hasil: app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Struktur kode
+
+| Berkas | Isi |
+|---|---|
+| `Engine.kt` | Mesin unduh: chunk dinamis, HLS, pembatas bandwidth, retry |
+| `DownloadService.kt` | Foreground service, notifikasi, penjadwal |
+| `YouTubeBridge.kt` | Jembatan ke NewPipeExtractor |
+| `Mp4Merger.kt` | Penggabung video+audio MP4/CMAF manual |
+| `Mux.kt` | Jalur gabung lewat MediaMuxer + validasi hasil |
+| `SslV4.kt` | Soket TLS dengan IPv4 terpatok |
+| `Guard.kt` | Penolakan konten yang dilindungi |
+| `Repo.kt` / `Model.kt` | Penyimpanan dan model tugas unduh |
+| `MainActivity.kt` / `DownloadAdapter.kt` | Antarmuka |
+
+Perjalanan tiap versi dan hasil ujinya tercatat di [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+## Konten yang dilindungi
+
+KilatDown menolak mengunduh dari **Layar Rumah**, server media pribadi Seaghost Creative, lewat jalan masuk mana pun: domainnya, pola alamat stream-nya, dan jawaban khas servernya. Logikanya ada di [`Guard.kt`](app/src/main/java/com/kilatdown/Guard.kt).
+
+## Catatan hukum
+
+- Bedah IDM dilakukan untuk **riset interoperabilitas dan edukasi**, terhadap installer resmi, tanpa dekompilasi kode dan tanpa menyentuh mekanisme lisensinya. KilatDown tidak memuat kode, aset, atau merek IDM. *Internet Download Manager* adalah merek dagang milik Tonec Inc.; proyek ini tidak berafiliasi dengannya.
+- Gunakan KilatDown sesuai syarat layanan situs yang kamu unduh dan hukum hak cipta yang berlaku.
+
+## Lisensi
+
+[GPL-3.0-or-later](LICENSE). KilatDown memakai [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0) tanpa modifikasi.
+
+---
+
+<div align="center">
+
+**Seaghost Creative** · *Made in silence, loud in use.*
+
+</div>

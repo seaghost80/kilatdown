@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Merek: biru kilat + hijau progres (nuansa IDM) -->
+    <color name="brand">#1F5FBF</color>
+    <color name="brand_dark">#16478F</color>
+    <color name="brand_container">#D8E4FA</color>
+    <color name="on_brand_container">#0B2A5C</color>
+    <color name="progress">#2E9D4C</color>
+    <color name="toolbar_bg">@color/brand</color>
+    <color name="toolbar_fg">#FFFFFF</color>
+    <color name="filter_bar_bg">#F2F5FA</color>
+
+    <color name="st_running">#1F5FBF</color>
+    <color name="st_done">#2E7D32</color>
+    <color name="st_error">#C62828</color>
+    <color name="st_paused">#8A6D00</color>
+    <color name="st_idle">#5F6368</color>
+
+    <color name="cat_video">#D93025</color>
+    <color name="cat_audio">#8E24AA</color>
+    <color name="cat_archive">#E37400</color>
+    <color name="cat_app">#188038</color>
+    <color name="cat_doc">#1967D2</color>
+    <color name="cat_image">#00897B</color>
+    <color name="cat_disk">#5E35B1</color>
+    <color name="cat_other">#5F6368</color>
+</resources>

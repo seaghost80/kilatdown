@@ -1,0 +1,78 @@
+# Roadmap KilatDown — status per 2026-12-20
+
+## v0.1 (terrilis, teruji emulator)
+Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modified · verifikasi ukuran akhir wajib · retry backoff · foreground service dataSync + wake lock · notifikasi progres · share-intent · persisten antar-restart · paksa IPv4.
+
+## v0.2 (build ini) — SEMUA TERUJI di emulator Android 34
+1. **Mesin chunk dinamis (work-stealing)** menggantikan segmen statis: grid chunk ±(total/(koneksi×6)), pekerja mana pun mengambil kerja; watchdog stall serahkan chunk ke koneksi sehat (max 3 requeue); overlap write idempotent.
+2. **Bandwidth limiter** global (token bucket, preset Bebas/512KB/1/2/5 MB/s, berlaku live).
+3. **Jeda semua / Lanjutkan semua** (menu + dialog kendali).
+4. **Kategori otomatis**: folder `Download/KilatDown/{Video,Audio,Arsip,Aplikasi,Dokumen,Gambar,CitraDisk,Lainnya}` via MediaStore RELATIVE_PATH.
+5. **Batch import**: satu URL per baris di dialog tambah + intent API `com.kilatdown.ADD_URL` extra `url` (otomasi/Tasker/adb, ala `/d` IDM).
+6. **Perbaikan bug kritis**: kontrak startForeground (app dulu force-close saat dibuka tanpa task); race hand-off worker (chunk selesai tak ditandai finished → finalize macet); ticker spin pasca-interrupt; jeda eksplisit dihormati lintas restart (`userPaused` persisten) sementara crash/reboot auto-resume.
+
+### Matriks uji v0.2 (emulator API 34, headless)
+| Uji | Hasil |
+|---|---|
+| Launch tanpa task & dengan task | ✔ tanpa FATAL |
+| Unduh 10 MB (OVH) & 200 MB (server lokal ber-Range) | ✔ DONE, SHA-256 identik sumber |
+| Jeda via tombol → restart proses | ✔ tetap PAUSED, progres beku |
+| Lanjut setelah jeda | ✔ lanjut dari offset, selesai utuh |
+| Force-stop saat unduh → buka app | ✔ auto-resume → DONE |
+| Kategori folder | ✔ `Download/KilatDown/Lainnya/` |
+| Intent ADD_URL multi-baris | ✔ |
+| Popup overflow & dialog list di emulator headless | ⚠ node ada tapi tak ter-render (artefak GPU software); pakai komponen Material standar — perlu konfirmasi perangkat asli |
+
+## v0.3a "Mode Video" (build ini) — teruji emulator API 34
+- **Downloader HLS/m3u8 generik**: master→varian BANDWIDTH tertinggi, segmen paralel ke offset kumulatif, dukung `#EXT-X-BYTERANGE` (termasuk tanpa @offset) & `#EXT-X-MAP` (fMP4), toleran `#EXT-X-MEDIA`/subtitle, tolak DRM (`EXT-X-KEY != NONE`) dengan pesan jelas.
+  - Uji: BipBop gear4 → 410.529.020 B DONE ~80 dtk; sync 0x47 di awal, akhir, dan batas internal (~100 MB) terhitung dari playlist → perakitan utuh.
+  - Batas jujur: pause/resume HLS = mulai ulang (URL segmen berrotasi); belum remux (keluar .ts/.mp4 mentah, playable di VLC dsb.).
+- **YouTube ekstraksi ringan**: parse `ytInitialPlayerResponse` (brace-scan aman) → pilih progresif MP4 tertinggi + judul video sebagai nama file; cookie consent UE.
+  - Hasil uji nyata: video modern menyajikan adaptive bertanda tangan → app memberi pesan jujur & task ERROR terdokumentasi (bukan crash/diam). Progresif tanpa tanda tangan (jarang, video lama tertentu) akan langsung jalan via mesin chunk.
+- **Regresi**: jalur chunk biasa tetap hijau (MP4 991 KB → folder Video).
+- Bug perbaikan siklus ini: parser BYTERANGE (dulu total ngaco 74 GB & macet), smart-cast mapUrl, sisa referensi allUrls, deteksi short-read segmen, progres transien HLS terlihat di UI.
+
+## v0.3b "YouTube penuh" (build ini) — teruji emulator API 34
+- **NewPipeExtractor v0.27.2** (artifact JitPack, **GPL-3.0-or-later**, tanpa modifikasi; kewajiban: bila APK dibagikan ke orang lain, sertakan sumber — pemakaian pribadi aman) via `YouTubeBridge.kt` (Downloader HttpURLConnection custom; init sekali via `NewPipe.init`).
+- Alur task YouTube: stream muxed langsung → manifest HLS (masuk mesin HLS v0.3a) → video-only+audio-only terpisah di-mux (`Mux.kt`, MediaMuxer MP4→fallback WebM, tanpa ffmpeg).
+- **Pairing kontainer data-driven**: keluarga mime NewPipe (`format.mimeType`) memaksa audio sederasi video (mp4↔mp4, webm↔webm) — cross-container (avc+opus) ditolak MediaMuxer.
+- **Validasi hasil mux**: rasio ukuran output vs jumlah byte sampel masuk (<0.75 = tracks kosong/csd hilang → gagal). Fallback jujur: **simpan video & audio terpisah** (+catatan di field error task) supaya user selalu dapat media yang playable, bukan file rusak.
+- Batas perangkat saat ini: pada stack emulator API34, mux avc+aac menghasilkan trak video tanpa entri sampel (csd tidak terbawa MediaExtractor→MediaMuxer); fallback menyelamatkan UX. Perbaikan single-file: suntikkan csd manual ke format sebelum addTrack, atau transcode MediaCodec (berumur lebih lama).
+- Toolchain consequence: KGP 2.5 ⇒ Gradle ≥8.14 & AGP ≥8.8.2 (`~/tools/gradle-8.14`); minSdk 26→33 (syarat README NewPipeExtractor tanpa desugar_jdk_libs_nio).
+- Regresi tetap hijau: chunk biasa, HLS, jeda/lanjut, kategori.
+
+## v0.4 "Kualitas & rapianama" — teruji emulator API 34
+- **Pilihan kualitas** saat tambah task: spinner Otomatis/2160p/…/360p/**Audio saja**; token tersimpan per-task (`quality`) & bisa lewat intent extra `--es quality`. Menerap ke seleksi stream YouTube (cap resolusi; fallback terendah bila tak ada yang memenuhi), varian master HLS (RESOLUTION<=cap), dan mode audio-only (single stream, ekstensi .m4a/.webm dari mime nyata). Bukti e2e: quality=240 → nama "Me at the zoo [240 p]" + totalSize berubah sesuai stream terpilih, DONE.
+- **Tag kualitas di nama file** ("[720p]", "[audio]") sekaligus mengurangi tumbukan duplikat antarkualitas.
+- Regresi: chunk biasa, HLS cap-null, merge-fallback terpisah, sweep yatim, stall-note semuanya hijau.
+
+## v0.5 "Scheduler & diagnostik mux" — teruji emulator API 34
+- **Scheduler per-task**: tombol "Jadwal" di item + dialog tanggal/waktu (preset now+1j) atau intent extra `--es schedule_ms`; task stay QUEUED sampai waktu tiba lalu service tick (15 dtk) mengeksekusi otomatis; `BootReceiver` (BOOT_COMPLETED/QUICKBOOT) membangunkan service pasca-reboot; meta item menampilkan "• jadwal dd/MM HH:mm"; "Hapus jadwal" via netral dialog. Bukti e2e: jadual +45 dtk → tetap QUEUED sebelum waktu → jalan sendiri → DONE + file tersimpan.
+- **Diagnostik merge YouTube** (fakta untuk v0.3c): format sumber punya csd-0 lengkap (avcC/esds), semua sampel terbaca & tertulis, namun moov output HANYA berisi trak audio — stagefright MediaMuxer stack ini menghilangkan trak video; urutan pump tidak berpengaruh. Fallback terpisah tetap aktif & jujur.
+- Regresi hijau: kualitas, audio-only, chunk biasa, HLS cap, pause/resume, sweep yatim, stall-note.
+
+## v0.3c "Merge satu file utuh" — teruji emulator API 34
+- **Mp4Merger manual** (tanpa MediaMuxer/media Codec): mode progresif (offset stco/co64 digeser per mdat) & **mode CMAF/fMP4** (pasangan moof+mdat disalin apa adanya; `tfhd.track_ID` dipetakan ke id baru 1/2; trex & tkhd ditengah; ukuran box moov dikoreksi = payload+8). Validasi pasca-gabung: MediaExtractor harus melihat trak video & audio + rasio ukuran ≥0.75; gagal → fallback terpisah yang jujur seperti sebelumnya.
+- Bukti e2e: task YouTube → DONE dengan SATU file "…mp4" 631 KB tanpa error; bongkar box menunjukkan ftyp+moov gabungan+5 pasangan fragmen benar.
+- Bug ikut beres: dedup tidak memblokir ulang task ERROR; retry koneksi (extractor & probe) 3× menghadapi reject IPv6/DC; default preferensi IPv4-first toggleable.
+
+## v0.6 "Lengkap sehari-hari" — teruji emulator API 34
+- **Header/Cookie & User-Agent kustom per-task** (dialog detail long-press): terbukti end-to-end via server echo (Cookie/X-Test/UA kustom sampai ke request chunk & probe).
+- **SHA256 hasil otomatis** pasca-DONE, tampil+button salin di dialog detail; tersimpan persisten.
+- **Rip playlist YouTube**: URL playlist dipecah jadi task per-video (judul ternodamasi, kualitas/header diwarisi); bukti e2e "Rip playlist: 3 task masuk antrian". Channel/handle: belum (API tab extractor dalam — backlog).
+- **Jadwal berulang** harian/mingguan ("D 07:30" / "W1 07:30"): alarm inexact + boot receiver; task penerus lahir otomatis & diantrekan; bukti e2e penerus DONE & next maju +24 jam.
+- **IPv4-pin per-soket** (SSLSocketFactory + refleksi setPeerHost utk SNI/sertifikat): fixing timeout IPv6 yang bikin task ERROR acak di jaringan DC/seluler; preferensi sistem terlalu lambat di Android (stack Inet terinisialisasi pre-fork).
+- **Clipboard auto-offer** saat app dibuka (sekali per URL per sesi) — code-review only (dialog tak terlihat di headless).
+- Guard ukuran merge dua arah (0.75×–sumber+8MB) cegah salinan liar lolos validasi.
+- Bug ikut beres: ConcurrentModificationException (modifikasi Repo.tasks saat forEach → kumpulkan dulu lalu insert); start() repeat-only pakai plain startService tanpa notif ongoing.
+
+## v0.6.1 "Tampilan ala IDM" — teruji emulator API 34
+- **Antarmuka disusun ulang**: toolbar berwarna merek dengan tombol Lanjutkan/Jeda semua + menu ⋮ (Batas kecepatan, Jumlah koneksi, Paksa IPv4 bercentang, Bersihkan yang selesai, Tentang); ringkasan "n mengunduh · kecepatan total" di subjudul.
+- **Filter kategori** berupa chip dengan jumlah (Semua/Berjalan/Belum selesai/Selesai + kategori yang berisi); link YouTube/HLS tanpa nama ikut kategori Video.
+- **Baris unduhan** datar ala daftar IDM: ikon ekstensi berwarna per kategori, ukuran · persen, kecepatan · sisa waktu, bilah progres tipis, status berwarna; satu tombol aksi + menu ⋮ per item (Jadwalkan, Properti, Salin URL, Hapus dengan konfirmasi). Ketuk baris: selesai = buka berkas, lainnya = properti.
+- **Logo baru "Panah Neon"** (ikon adaptif + monokrom + ikon notifikasi).
+- **Penjaga konten** (`Guard.kt`): Layar Rumah ditolak lewat domain, pola alamat stream, dan sidik jari jawaban 401 "perlu PIN"; dicek saat tambah, saat mulai, dan pada URL akhir sesudah redirect. Bukti e2e: domain & pola alamat ditolak saat tambah, sidik jari 401 dari server asli → task ERROR dengan pesan pelindung, URL kontrol tetap DONE.
+- Bug ikut beres: **judul menu kosong** (atribut `title`/`showAsAction` tanpa namespace — inilah sebab "popup overflow tak ter-render" di v0.2, bukan artefak GPU); **intent ADD_URL beruntun hilang diam-diam** (Android menganggap intent sama → hanya bawa task ke depan) dan layar bertumpuk → `launchMode="singleTop"` + `onNewIntent` menangani ADD_URL & Bagikan.
+
+## Berikutnya (v0.7)
+- Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

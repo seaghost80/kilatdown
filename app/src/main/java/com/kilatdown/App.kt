@@ -1,0 +1,16 @@
+package com.kilatdown
+
+import android.app.Application
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Engine.appCtx = this
+        // Preferensi IPv4 harus di-set SEBELUM kelas InetAddress termuat (init statis),
+        // jadi tempatnya di sini: sangat awal dalam siklus hidup proses.
+        val ipv4Only = Repo.isIpv4Only(this)
+        android.util.Log.i("KilatDown", "App.onCreate ipv4Only=$ipv4Only propsBefore=" +
+            System.getProperty("java.net.preferIPv4Stack"))
+        if (ipv4Only) System.setProperty("java.net.preferIPv4Stack", "true")
+    }
+}

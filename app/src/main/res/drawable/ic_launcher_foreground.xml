@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- diperkecil agar cincin tetap di dalam zona aman ikon adaptif -->
+    <group android:scaleX="0.86" android:scaleY="0.86" android:pivotX="54" android:pivotY="54">
+        <!-- jalur cincin -->
+        <path android:strokeColor="#402BE08A" android:strokeWidth="3"
+            android:pathData="M54,21a33,33 0,1 1,0 66a33,33 0,1 1,0 -66"/>
+        <!-- cincin progres (75%) -->
+        <path android:strokeWidth="3" android:strokeLineCap="round" android:trimPathEnd="0.75"
+            android:pathData="M54,21a33,33 0,1 1,0 66a33,33 0,1 1,0 -66">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="40" android:startY="20"
+                    android:endX="66" android:endY="90">
+                    <item android:offset="0" android:color="#FFC6FF4D"/>
+                    <item android:offset="1" android:color="#FF2BE08A"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- pendar di belakang petir -->
+        <path android:strokeColor="#262BE08A" android:strokeWidth="7" android:strokeLineJoin="round"
+            android:pathData="M60,26L42,52L53,52L49,63L41,63L54,80L67,63L58,63L66,44L55,44Z"/>
+        <path android:strokeColor="#402BE08A" android:strokeWidth="3.5" android:strokeLineJoin="round"
+            android:pathData="M60,26L42,52L53,52L49,63L41,63L54,80L67,63L58,63L66,44L55,44Z"/>
+        <!-- petir berujung panah unduh -->
+        <path android:pathData="M60,26L42,52L53,52L49,63L41,63L54,80L67,63L58,63L66,44L55,44Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="40" android:startY="20"
+                    android:endX="66" android:endY="90">
+                    <item android:offset="0" android:color="#FFC6FF4D"/>
+                    <item android:offset="1" android:color="#FF2BE08A"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="256" height="256">
+  <defs>
+    <radialGradient id="bg" cx="54" cy="40" r="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1B2433"/><stop offset="1" stop-color="#05070B"/>
+    </radialGradient>
+    <linearGradient id="neon" x1="40" y1="20" x2="66" y2="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C6FF4D"/><stop offset="1" stop-color="#2BE08A"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="108" height="108" rx="24" fill="url(#bg)"/>
+  <circle cx="54" cy="54" r="33" fill="none" stroke="#2BE08A" stroke-opacity="0.25" stroke-width="3"/>
+  <circle cx="54" cy="54" r="33" fill="none" stroke="url(#neon)" stroke-width="3" stroke-linecap="round"
+          stroke-dasharray="155 300" transform="rotate(-90 54 54)"/>
+  <!-- petir yang ujungnya jadi kepala panah -->
+  <path filter="url(#glow)" fill="url(#neon)"
+        d="M60,26 L42,52 L53,52 L49,63 L41,63 L54,80 L67,63 L58,63 L66,44 L55,44 Z"/>
+</svg>

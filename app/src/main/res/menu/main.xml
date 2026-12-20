@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_resume_all"
+        android:icon="@drawable/ic_play"
+        android:title="@string/menu_resume_all"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_pause_all"
+        android:icon="@drawable/ic_pause"
+        android:title="@string/menu_pause_all"
+        app:showAsAction="always" />
+    <group android:id="@+id/grp_settings">
+        <item
+            android:id="@+id/action_speed"
+            android:title="@string/menu_speed"
+            app:showAsAction="never" />
+        <item
+            android:id="@+id/action_connections"
+            android:title="@string/menu_connections"
+            app:showAsAction="never" />
+        <item
+            android:id="@+id/action_ipv4"
+            android:checkable="true"
+            android:title="@string/menu_ipv4"
+            app:showAsAction="never" />
+    </group>
+    <group android:id="@+id/grp_list">
+        <item
+            android:id="@+id/action_clear_done"
+            android:title="@string/menu_clear_done"
+            app:showAsAction="never" />
+        <item
+            android:id="@+id/action_about"
+            android:title="@string/menu_about"
+            app:showAsAction="never" />
+    </group>
+</menu>

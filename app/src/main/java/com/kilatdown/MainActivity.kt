@@ -1,0 +1,561 @@
+package com.kilatdown
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.Menu
+import android.view.MenuItem
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var list: androidx.recyclerview.widget.RecyclerView
+    private lateinit var empty: android.view.View
+    private lateinit var adapter: DownloadAdapter
+    private lateinit var toolbar: com.google.android.material.appbar.MaterialToolbar
+    private lateinit var filterGroup: com.google.android.material.chip.ChipGroup
+
+    /** Filter daftar, ala pohon kategori IDM. Kunci status diawali "@", sisanya nama kategori. */
+    private var filterKey = F_ALL
+    private var lastTasks: List<DownloadTask> = emptyList()
+    private val filterChips = linkedMapOf<String, com.google.android.material.chip.Chip>()
+
+    private val notifPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* lanjut saja */ }
+
+    private val refreshListener: (List<DownloadTask>) -> Unit = { tasks ->
+        runOnUiThread { render(tasks) }
+    }
+
+    private fun matches(t: DownloadTask, key: String): Boolean = when (key) {
+        F_ALL -> true
+        F_ACTIVE -> t.status == Status.RUNNING || t.status == Status.QUEUED
+        F_UNFINISHED -> t.status != Status.DONE
+        F_DONE -> t.status == Status.DONE
+        else -> DownloadAdapter.taskCategory(t) == key
+    }
+
+    private fun render(tasks: List<DownloadTask>) {
+        lastTasks = tasks
+        // Jumlah per filter; chip kategori hanya tampil bila ada isinya (atau sedang dipilih)
+        filterChips.forEach { (key, chip) ->
+            val n = tasks.count { matches(it, key) }
+            chip.text = "${filterLabel(key)}  $n"
+            if (!key.startsWith("@")) {
+                chip.visibility = if (n > 0 || key == filterKey) android.view.View.VISIBLE else android.view.View.GONE
+            }
+        }
+        val shown = tasks.filter { matches(it, filterKey) }
+        adapter.submit(shown)
+        empty.visibility = if (shown.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
+        findViewById<android.widget.TextView>(R.id.emptyTitle).setText(
+            if (tasks.isEmpty()) R.string.empty_title else R.string.empty_filter_title)
+        findViewById<android.widget.TextView>(R.id.emptyHint).setText(
+            if (tasks.isEmpty()) R.string.empty_hint else R.string.empty_filter_hint)
+
+        // Ringkasan di bawah judul, seperti bilah status IDM
+        val running = tasks.filter { it.status == Status.RUNNING }
+        val queued = tasks.count { it.status == Status.QUEUED }
+        toolbar.subtitle = when {
+            running.isNotEmpty() -> buildString {
+                append("${running.size} mengunduh")
+                val total = running.sumOf { it.speedBps }
+                if (total > 0) append(" · ${fmtSpeed(total)}")
+                if (queued > 0) append(" · $queued antre")
+            }
+            queued > 0 -> "$queued antre"
+            tasks.isNotEmpty() -> "${tasks.size} unduhan"
+            else -> null
+        }
+    }
+
+    private fun filterLabel(key: String) = when (key) {
+        F_ALL -> getString(R.string.f_all)
+        F_ACTIVE -> getString(R.string.f_active)
+        F_UNFINISHED -> getString(R.string.f_unfinished)
+        F_DONE -> getString(R.string.f_done)
+        "CitraDisk" -> "Citra disk"
+        else -> key
+    }
+
+    private fun buildFilters() {
+        val keys = listOf(F_ALL, F_ACTIVE, F_UNFINISHED, F_DONE,
+            "Video", "Audio", "Arsip", "Dokumen", "Aplikasi", "Gambar", "CitraDisk", "Lainnya")
+        keys.forEach { key ->
+            val chip = (layoutInflater.inflate(R.layout.chip_filter, filterGroup, false)
+                as com.google.android.material.chip.Chip).apply {
+                id = android.view.View.generateViewId()
+                text = filterLabel(key)
+                isChecked = key == filterKey
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) { filterKey = key; render(lastTasks); list.scrollToPosition(0) }
+                }
+            }
+            filterChips[key] = chip
+            filterGroup.addView(chip)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        toolbar = findViewById(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        filterGroup = findViewById(R.id.filters)
+        savedInstanceState?.getString("filter")?.let { filterKey = it }
+        buildFilters()
+
+        Repo.ensureLoaded(this)
+
+        list = findViewById(R.id.list)
+        empty = findViewById(R.id.empty)
+        adapter = DownloadAdapter(::onItemMain, ::confirmDelete, ::showScheduleDialog, ::showTaskSettingsDialog, ::copyUrl)
+        list.layoutManager = LinearLayoutManager(this)
+        list.adapter = adapter
+        list.itemAnimator = null // daftar disegarkan tiap detik; animasi bikin berkedip
+        list.addItemDecoration(
+            com.google.android.material.divider.MaterialDividerItemDecoration(this, LinearLayoutManager.VERTICAL)
+                .apply { dividerInsetStart = (72 * resources.displayMetrics.density).toInt(); isLastItemDecorated = false }
+        )
+
+        findViewById<com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton>(R.id.fabAdd)
+            .setOnClickListener { showAddDialog(null) }
+
+        handleShareIntent(intent)
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        handleAddUrlIntent(intent)
+    }
+
+    // singleTop: intent berikutnya (Tasker/adb/Bagikan) sampai ke sini, bukan ditelan diam-diam
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) setIntent(intent)
+        handleShareIntent(intent)
+        handleAddUrlIntent(intent)
+    }
+
+    /** Share intent: link dibagikan dari browser/aplikasi lain. */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { url ->
+            if (url.startsWith("http")) showAddDialog(url)
+        }
+    }
+
+    /** Intent API: "com.kilatdown.ADD_URL" + extra "url" (bisa multi-baris).
+     *  Berguna untuk otomasi (Tasker/adb) tanpa membuka UI — ala command-line IDM. */
+    private fun handleAddUrlIntent(intent: Intent?) {
+        if (intent?.action != ACTION_ADD_URL) return
+        val raw = intent.getStringExtra("url") ?: intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        // Extra opsional "quality": token numerik ("720") atau "audio"; selain itu = otomatis
+        val qExtra = intent.getStringExtra("quality")?.takeIf { it == "audio" || it.toIntOrNull() != null }
+        val schedMs = intent.getStringExtra("schedule_ms")?.toLongOrNull()?.takeIf { it > 0 }
+        val added = addUrlsFromText(raw, qExtra, schedMs)
+        if (lastBlocked == 0 || added > 0)
+            Toast.makeText(this, getString(R.string.toast_added, added), Toast.LENGTH_SHORT).show()
+        if (added > 0) DownloadService.start(this)
+    }
+
+    /** Jumlah URL yang ditolak penjaga pada pemanggilan addUrlsFromText terakhir. */
+    private var lastBlocked = 0
+
+    /** Parse teks multi-baris menjadi task; return jumlah yang ditambahkan. */
+    private fun addUrlsFromText(text: String, quality: String? = null, scheduleAt: Long? = null): Int {
+        val all = text.lines().map { it.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+        // Konten yang dilindungi (Layar Rumah) ditolak sejak awal
+        val (blocked, lines) = all.partition { Guard.isBlocked(it) }
+        lastBlocked = blocked.size
+        if (blocked.isNotEmpty()) Toast.makeText(this, Guard.MESSAGE, Toast.LENGTH_LONG).show()
+        if (lines.isEmpty()) return 0
+        val activeUrls = synchronized(Repo) { Repo.tasks.toList() }
+            .filter { it.status == Status.QUEUED || it.status == Status.RUNNING || it.status == Status.PAUSED }
+            .map { it.url }.toSet()
+        var added = 0
+        lines.forEach { u ->
+            if (u !in activeUrls) {
+                Repo.add(this, DownloadTask(url = u, fileName = "", quality = quality, scheduleAt = scheduleAt))
+                added++
+            }
+        }
+        return added
+    }
+
+    companion object {
+        const val ACTION_ADD_URL = "com.kilatdown.ADD_URL"
+        private const val F_ALL = "@all"
+        private const val F_ACTIVE = "@active"
+        private const val F_UNFINISHED = "@unfinished"
+        private const val F_DONE = "@done"
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("filter", filterKey)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Repo.ensureLoaded(this)
+        Repo.sweepOrphanParts(this) // bersihkan part yatim tiap kali aplikasi dibuka
+        offerClipboardLink()
+        Repo.addListener(refreshListener)
+        refreshListener(synchronized(Repo) { Repo.tasks.toList() })
+        // Lanjutkan yang tertinggal kalau service mati
+        DownloadService.start(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Repo.removeListener(refreshListener)
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.main, menu)
+        return true
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        menu.findItem(R.id.action_ipv4)?.isChecked = Repo.isIpv4Only(this)
+        return super.onPrepareOptionsMenu(menu)
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        when (item.itemId) {
+            R.id.action_connections -> showConnectionsDialog()
+            R.id.action_speed -> showSpeedLimitDialog()
+            R.id.action_pause_all -> DownloadService.pauseAll(this)
+            R.id.action_resume_all -> DownloadService.resumeAll(this)
+            R.id.action_clear_done -> clearDone()
+            R.id.action_about -> showAbout()
+            R.id.action_ipv4 -> {
+                val now = !Repo.isIpv4Only(this)
+                Repo.setIpv4Only(this, now)
+                item.isChecked = now
+                Toast.makeText(
+                    this,
+                    if (now) "IPv4 dipaksa — restart app agar berlaku" else "IPv4 dipaksa dimatikan — restart app",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            else -> return super.onOptionsItemSelected(item)
+        }
+        return true
+    }
+
+    private fun clearDone() {
+        val done = synchronized(Repo) { Repo.tasks.filter { it.status == Status.DONE } }
+        if (done.isEmpty()) {
+            Toast.makeText(this, "Belum ada unduhan yang selesai", Toast.LENGTH_SHORT).show()
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Bersihkan ${done.size} unduhan selesai?")
+            .setMessage(R.string.del_msg_done)
+            .setPositiveButton("Bersihkan") { _, _ -> done.forEach { Repo.remove(this, it.id) } }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
+    }
+
+    private fun showAbout() {
+        val ver = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+        MaterialAlertDialogBuilder(this)
+            .setTitle("KilatDown $ver")
+            .setMessage(
+                "Pengunduh cepat untuk Android, lahir dari membedah Internet Download Manager.\n\n" +
+                "Seaghost Creative · Reverse Engineering Lab #001\n" +
+                "Made in silence, loud in use.\n\n" +
+                "Perangkat lunak bebas, GPL-3.0-or-later.\n" +
+                "Memakai NewPipeExtractor (GPL-3.0).\n\n" +
+                "github.com/seaghost80/kilatdown"
+            )
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun confirmDelete(t: DownloadTask) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.del_title)
+            .setMessage(
+                DownloadAdapter.displayName(t) + "\n\n" +
+                getString(if (t.status == Status.DONE) R.string.del_msg_done else R.string.del_msg_partial)
+            )
+            .setPositiveButton(R.string.act_delete) { _, _ -> onItemDelete(t) }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
+    }
+
+    private fun copyUrl(t: DownloadTask) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("url", t.url))
+        offeredClipboardUrls.add(t.url) // jangan ditawarkan balik saat app dibuka lagi
+        Toast.makeText(this, "URL disalin", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showAddDialog(prefillUrl: String?) {
+        val view = layoutInflater.inflate(R.layout.dialog_add, null)
+        val editUrl = view.findViewById<EditText>(R.id.editUrl)
+        if (prefillUrl != null) editUrl.setText(prefillUrl)
+        val spinQ = view.findViewById<Spinner>(R.id.spinQuality)
+        val qLabels = arrayOf(
+            "Otomatis (terbaik)", "2160p", "1440p", "1080p", "720p", "480p", "360p", "Audio saja"
+        )
+        spinQ.adapter = android.widget.ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, qLabels
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.add_title)
+            .setView(view)
+            .setPositiveButton(R.string.btn_add) { _, _ ->
+                // Batch: satu URL per baris; lewati yang duplikat masih aktif
+                val qTok = when (spinQ.selectedItemPosition) {
+                    1 -> "2160"; 2 -> "1440"; 3 -> "1080"; 4 -> "720"
+                    5 -> "480"; 6 -> "360"; 7 -> "audio"; else -> null
+                }
+                val added = addUrlsFromText(editUrl.text.toString(), qTok)
+                if (added == 0) {
+                    if (lastBlocked == 0) Toast.makeText(this, R.string.err_bad_url, Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                Toast.makeText(this, getString(R.string.toast_added, added), Toast.LENGTH_SHORT).show()
+                DownloadService.start(this)
+            }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
+    }
+
+    /** Dialog jadwal per-task: tanggal+waktu mulai otomatis; netral = hapus jadwal. */
+    private fun showScheduleDialog(t: DownloadTask) {
+        val fmtD = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault())
+        val fmtT = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+        val base = t.scheduleAt?.let { java.util.Date(it) } ?: java.util.Date(System.currentTimeMillis() + 3_600_000)
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 8)
+        }
+        val lbl = android.widget.TextView(this).apply { text = "Mulai unduh otomatis pada:" }
+        val edDate = android.widget.EditText(this).apply {
+            hint = "Tanggal dd/MM/yyyy"; setText(fmtD.format(base))
+            inputType = android.text.InputType.TYPE_CLASS_DATETIME or
+                android.text.InputType.TYPE_DATETIME_VARIATION_DATE
+        }
+        val edTime = android.widget.EditText(this).apply {
+            hint = "Waktu HH:mm"; setText(fmtT.format(base))
+            inputType = android.text.InputType.TYPE_CLASS_DATETIME or
+                android.text.InputType.TYPE_DATETIME_VARIATION_TIME
+        }
+        box.addView(lbl); box.addView(edDate); box.addView(edTime)
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Jadwal • ${t.fileName.ifBlank { t.url.take(40) }}")
+            .setView(box)
+            .setNeutralButton("Hapus jadwal") { _, _ ->
+                t.scheduleAt = null
+                Repo.touch(this, force = true)
+                DownloadService.start(this)
+                Toast.makeText(this, "Jadwal dihapus", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                val d = runCatching { fmtD.parse(edDate.text.toString()) }.getOrNull()
+                val tm = runCatching { fmtT.parse(edTime.text.toString()) }.getOrNull()
+                if (d == null || tm == null) {
+                    Toast.makeText(this, "Format tanggal/waktu tidak valid", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val cal = java.util.Calendar.getInstance()
+                cal.time = d
+                cal.set(java.util.Calendar.HOUR_OF_DAY, tm.hours)
+                cal.set(java.util.Calendar.MINUTE, tm.minutes)
+                cal.set(java.util.Calendar.SECOND, 0)
+                val ms = cal.timeInMillis
+                t.scheduleAt = if (ms > System.currentTimeMillis()) ms else null
+                if (t.scheduleAt != null) {
+                    t.status = Status.QUEUED
+                    t.userPaused = false
+                }
+                Repo.touch(this, force = true)
+                DownloadService.start(this)
+                Toast.makeText(
+                    this,
+                    if (t.scheduleAt != null) "Terjadwal" else "Waktu sudah lewat — tanpa jadwal",
+                    Toast.LENGTH_SHORT
+                ).show()
+                dlg.dismiss()
+            }
+        }
+        // Tombol positif perlu teks dulu agar muncul
+        dlg.setButton(android.content.DialogInterface.BUTTON_POSITIVE, "Jadwalkan") { _, _ -> }
+        dlg.show()
+    }
+
+    /** Dialog detail task: sha256 + header/UA kustom + aturan berulang (long-press item). */
+    private fun showTaskSettingsDialog(t: DownloadTask) {
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 8)
+        }
+        fun label(s: String) = android.widget.TextView(this).apply { text = s; setTypeface(typeface, android.graphics.Typeface.BOLD) }
+        box.addView(label("SHA256 hasil"))
+        box.addView(android.widget.TextView(this).apply {
+            text = t.sha256 ?: "(belum tersedia — dihitung setelah selesai)"
+            setTextIsSelectable(true)
+        })
+        val edHeaders = android.widget.EditText(this).apply {
+            hint = "Header opsional per-task, satu per baris: Nama: *** Cookie: ***"
+            minLines = 3; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setText(t.headers ?: "")
+        }
+        val edUa = android.widget.EditText(this).apply {
+            hint = "User-Agent kustom (kosong = bawaan engine)"; setText(t.userAgent ?: "")
+        }
+        val edRepeat = android.widget.EditText(this).apply {
+            hint = "Ulang: \"D 07:30\" harian atau \"W1 07:30\" mingguan (1=Sen..7=Min); kosong = tanpa ulang"
+            setText(t.repeatRule ?: "")
+        }
+        box.addView(label("Header / Cookie")); box.addView(edHeaders)
+        box.addView(label("User-Agent")); box.addView(edUa)
+        box.addView(label("Pengulangan otomatis")); box.addView(edRepeat)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Detail • ${t.fileName.ifBlank { t.url.take(40) }}")
+            .setView(box)
+            .setPositiveButton("Simpan") { _, _ ->
+                t.headers = edHeaders.text.toString().ifBlank { null }
+                t.userAgent = edUa.text.toString().ifBlank { null }
+                val ruleIn = edRepeat.text.toString().trim()
+                val ok = ruleIn.isEmpty() ||
+                    Regex("^([DW])\\s*(\\d)?\\s+\\d{1,2}:\\d{2}$").matches(ruleIn)
+                if (!ok) {
+                    Toast.makeText(this, "Format ulang tidak valid", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                t.repeatRule = ruleIn.ifBlank { null }
+                if (ruleIn.isBlank()) t.nextRepeatAt = null
+                Repo.touch(this, force = true)
+                if (ruleIn.isNotBlank()) DownloadService.start(this) // hitung & pasang alarm berikutnya
+                Toast.makeText(this, "Tersimpan", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Salin SHA256") { _, _ ->
+                val h = t.sha256
+                if (h.isNullOrBlank()) {
+                    Toast.makeText(this, "Belum ada hash untuk disalin", Toast.LENGTH_SHORT).show()
+                } else {
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("sha256", h))
+                    Toast.makeText(this, "SHA256 disalin", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
+    }
+
+    /** Tawarkan link dari clipboard saat app dibuka (sekali per URL per sesi proses). */
+    private val offeredClipboardUrls = mutableSetOf<String>()
+
+    private fun offerClipboardLink() {
+        try {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount <= 0) return
+            val txt = clip.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: return
+            if (!Regex("^https?://\\S+$").matches(txt)) return
+            if (Guard.isBlocked(txt)) return // jangan tawarkan konten yang dilindungi
+            if (txt in offeredClipboardUrls) return
+            offeredClipboardUrls.add(txt)
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Tambah link dari clipboard?")
+                .setMessage(txt.take(140))
+                .setPositiveButton("Tambah") { _, _ ->
+                    val n = addUrlsFromText(txt, null)
+                    if (n > 0) DownloadService.start(this)
+                }
+                .setNegativeButton(R.string.btn_cancel, null)
+                .show()
+        } catch (_: Exception) { /* clipboard read gagal = diabaikan diam-diam */ }
+    }
+
+    private fun showSpeedLimitDialog() {
+        val labels = arrayOf("Bebas", "512 KB/s", "1 MB/s", "2 MB/s", "5 MB/s")
+        val values = intArrayOf(0, 512, 1024, 2048, 5120)
+        val current = Repo.getSpeedLimitKbps(this)
+        var sel = values.indexOf(current).let { if (it >= 0) it else 0 }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.menu_speed)
+            .setSingleChoiceItems(labels, sel) { _, which -> sel = which }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                Repo.setSpeedLimitKbps(this, values[sel])
+                Toast.makeText(this, R.string.toast_limit_applied, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showConnectionsDialog() {
+        val opts = arrayOf("1", "2", "4", "8", "16")
+        val current = Repo.getMaxConn(this).coerceAtMost(16)
+        var sel = opts.indexOfLast { it.toInt() <= current }.coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.menu_connections)
+            .setSingleChoiceItems(opts, sel) { _, which -> sel = which }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                Repo.setMaxConn(this, opts[sel].toInt())
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun onItemMain(t: DownloadTask) {
+        when (t.status) {
+            Status.RUNNING -> {
+                t.userPaused = true                  // jeda eksplisit: jangan auto-resume nanti
+                Engine.stop(t.id, paused = true)
+                Repo.touch(this, force = true)
+            }
+            Status.DONE -> openSaved(t)
+            else -> {                              // QUEUED / PAUSED / ERROR / CANCELED -> mulai/resume
+                t.status = Status.QUEUED
+                t.userPaused = false
+                Repo.touch(this, force = true)
+                DownloadService.start(this)
+            }
+        }
+    }
+
+    private fun onItemDelete(t: DownloadTask) {
+        Engine.cancel(t.id)
+        t.partFile(this).delete()
+        Repo.remove(this, t.id)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun openSaved(t: DownloadTask) {
+        val path = t.savedPath ?: return
+        val uri = if (path.startsWith("content://")) Uri.parse(path)
+        else Uri.fromFile(java.io.File(path))
+        val mime = Engine.guessMime(t.fileName)
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "Tidak ada aplikasi untuk membuka file ini", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
