@@ -126,10 +126,7 @@ class MainActivity : AppCompatActivity() {
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
         list.itemAnimator = null // daftar disegarkan tiap detik; animasi bikin berkedip
-        list.addItemDecoration(
-            com.google.android.material.divider.MaterialDividerItemDecoration(this, LinearLayoutManager.VERTICAL)
-                .apply { dividerInsetStart = (72 * resources.displayMetrics.density).toInt(); isLastItemDecorated = false }
-        )
+        setupUpdateBanner()
 
         findViewById<com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton>(R.id.fabAdd)
             .setOnClickListener { showAddDialog(null) }
@@ -216,6 +213,7 @@ class MainActivity : AppCompatActivity() {
         Repo.ensureLoaded(this)
         Repo.sweepOrphanParts(this) // bersihkan part yatim tiap kali aplikasi dibuka
         offerClipboardLink()
+        refreshUpdateBanner()
         Repo.addListener(refreshListener)
         refreshListener(synchronized(Repo) { Repo.tasks.toList() })
         // Lanjutkan yang tertinggal kalau service mati
@@ -258,6 +256,109 @@ class MainActivity : AppCompatActivity() {
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    // ================= Banner pembaruan (versi GitHub) =================
+
+    private lateinit var updateBanner: android.view.View
+    private lateinit var updateTitle: android.widget.TextView
+    private lateinit var updateNotes: android.widget.TextView
+    private lateinit var updateProgress: com.google.android.material.progressindicator.LinearProgressIndicator
+    private lateinit var updateNow: com.google.android.material.button.MaterialButton
+    private lateinit var updateLater: com.google.android.material.button.MaterialButton
+    private var updateOffer: Updater.Info? = null
+    private var updateApk: java.io.File? = null
+    @Volatile private var updateBusy = false
+    /** Penginstal dibuka tanpa izin "sumber tak dikenal": lanjutkan begitu izin diberikan. */
+    private var awaitingInstallPermission = false
+
+    private fun launchInstall(apk: java.io.File) {
+        awaitingInstallPermission = !packageManager.canRequestPackageInstalls()
+        Updater.install(this, apk)
+    }
+
+    private fun setupUpdateBanner() {
+        updateBanner = findViewById(R.id.updateBanner)
+        updateTitle = findViewById(R.id.updateTitle)
+        updateNotes = findViewById(R.id.updateNotes)
+        updateProgress = findViewById(R.id.updateProgress)
+        updateNow = findViewById(R.id.updateNow)
+        updateLater = findViewById(R.id.updateLater)
+        updateLater.setOnClickListener {
+            updateOffer?.let { Updater.dismiss(this, it.version) }
+            updateBanner.visibility = android.view.View.GONE
+        }
+        updateNow.setOnClickListener { onUpdateNow() }
+    }
+
+    /** Tampilkan tawaran yang tersimpan, lalu cek GitHub (paling sering sekali sehari). */
+    private fun refreshUpdateBanner() {
+        if (!BuildConfig.UPDATE_CHECK) return
+        if (awaitingInstallPermission && packageManager.canRequestPackageInstalls()) {
+            awaitingInstallPermission = false
+            updateApk?.takeIf { it.exists() }?.let { Updater.install(this, it) }
+        }
+        showUpdateOffer(Updater.pendingOffer(this))
+        if (!Updater.shouldCheck(this)) return
+        Thread {
+            runCatching { Updater.check(this) }
+            runOnUiThread { if (!isFinishing) showUpdateOffer(Updater.pendingOffer(this)) }
+        }.start()
+    }
+
+    private fun showUpdateOffer(info: Updater.Info?) {
+        if (updateBusy) return
+        updateOffer = info
+        if (info == null) { updateBanner.visibility = android.view.View.GONE; return }
+        updateTitle.text = getString(R.string.update_title, info.version)
+        updateNotes.text = info.notes
+        updateNotes.visibility = if (info.notes.isBlank()) android.view.View.GONE else android.view.View.VISIBLE
+        updateProgress.visibility = android.view.View.GONE
+        updateNow.isEnabled = true
+        updateNow.setText(if (updateApk != null) R.string.update_ready else R.string.update_now)
+        updateLater.visibility = android.view.View.VISIBLE
+        updateBanner.visibility = android.view.View.VISIBLE
+    }
+
+    private fun onUpdateNow() {
+        val info = updateOffer ?: return
+        updateApk?.takeIf { it.exists() }?.let { launchInstall(it); return }
+        updateBusy = true
+        updateNow.isEnabled = false
+        updateLater.visibility = android.view.View.GONE
+        updateProgress.visibility = android.view.View.VISIBLE
+        updateProgress.setProgressCompat(0, false)
+        updateNow.text = getString(R.string.update_downloading, 0)
+        Thread {
+            var lastPct = -1
+            val result = runCatching {
+                Updater.download(this, info) { done, total ->
+                    val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        runOnUiThread {
+                            updateProgress.setProgressCompat(pct * 10, true)
+                            updateNow.text = getString(R.string.update_downloading, pct)
+                        }
+                    }
+                }
+            }
+            runOnUiThread {
+                updateBusy = false
+                updateNow.isEnabled = true
+                updateLater.visibility = android.view.View.VISIBLE
+                result.onSuccess { apk ->
+                    updateApk = apk
+                    updateProgress.visibility = android.view.View.GONE
+                    updateNow.setText(R.string.update_ready)
+                    launchInstall(apk)
+                }.onFailure { e ->
+                    updateProgress.visibility = android.view.View.GONE
+                    updateNow.setText(R.string.update_retry)
+                    Toast.makeText(this, "Gagal mengunduh pembaruan: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun clearDone() {

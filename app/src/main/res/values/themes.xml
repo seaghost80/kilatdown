@@ -6,13 +6,26 @@
         <item name="colorOnPrimaryContainer">@color/on_brand_container</item>
         <item name="colorSecondaryContainer">@color/brand_container</item>
         <item name="colorOnSecondaryContainer">@color/on_brand_container</item>
+        <!-- buang rona ungu bawaan Material 3: permukaan netral kebiruan -->
+        <item name="android:colorBackground">@color/list_bg</item>
+        <item name="colorSurface">@color/surface</item>
+        <item name="colorOnSurface">@color/on_surface</item>
+        <item name="colorSurfaceVariant">@color/surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/on_surface_variant</item>
+        <item name="colorSurfaceContainerLowest">@color/surface</item>
+        <item name="colorSurfaceContainerLow">@color/surface_container</item>
+        <item name="colorSurfaceContainer">@color/surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/surface_container_highest</item>
+        <item name="colorOutline">@color/outline</item>
+        <item name="colorOutlineVariant">@color/outline_variant</item>
         <item name="android:statusBarColor">@color/toolbar_bg</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 
     <!-- Toolbar padat ala bilah alat IDM: latar merek, ikon & teks putih -->
     <style name="ThemeOverlay.KilatDown.Toolbar" parent="ThemeOverlay.Material3.Dark.ActionBar">
-        <item name="colorControlNormal">@color/toolbar_fg</item>
+        <item name="colorControlNormal">@color/toolbar_icon</item>
         <item name="android:textColorPrimary">@color/toolbar_fg</item>
         <item name="android:textColorSecondary">@color/toolbar_fg</item>
     </style>

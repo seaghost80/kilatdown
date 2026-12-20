@@ -8,7 +8,7 @@
 
 *Seaghost Creative · Reverse Engineering Lab · Proyek #001*
 
-![Versi](https://img.shields.io/badge/versi-0.6.1-1f6feb)
+![Versi](https://img.shields.io/badge/versi-0.6.2-2BE08A)
 ![Android](https://img.shields.io/badge/Android-13%2B%20(API%2033)-3ddc84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7f52ff?logo=kotlin&logoColor=white)
 ![Lisensi](https://img.shields.io/badge/lisensi-GPL--3.0-blue)
@@ -58,7 +58,8 @@ Kuncinya ada di **segmentasi dinamis**: koneksi yang lambat tidak dibiarkan mena
 - Bilah alat dengan *Lanjutkan semua* / *Jeda semua*, ringkasan kecepatan total di bawah judul
 - Filter kategori (Semua · Berjalan · Belum selesai · Selesai · Video · Audio · Arsip · ...) dengan jumlah, pengganti pohon kategori IDM
 - Baris unduhan dengan ikon jenis berkas, ukuran, persen, kecepatan, dan sisa waktu
-- Tema terang dan gelap mengikuti sistem
+- Tema navy dan hijau neon mengikuti logo, terang dan gelap mengikuti sistem
+- Banner pembaruan: memberi tahu bila ada versi baru di GitHub, mengunduh, dan membuka penginstal Android (hanya bila kamu menekan Perbarui)
 
 **Sehari-hari**
 - Kategori otomatis ke `Download/KilatDown/{Video,Audio,Arsip,Aplikasi,Dokumen,Gambar,...}`
@@ -104,6 +105,7 @@ gradle assembleDebug
 | `Mux.kt` | Jalur gabung lewat MediaMuxer + validasi hasil |
 | `SslV4.kt` | Soket TLS dengan IPv4 terpatok |
 | `Guard.kt` | Penolakan konten yang dilindungi |
+| `Updater.kt` | Pemeriksa pembaruan dari GitHub Releases |
 | `Repo.kt` / `Model.kt` | Penyimpanan dan model tugas unduh |
 | `MainActivity.kt` / `DownloadAdapter.kt` | Antarmuka |
 

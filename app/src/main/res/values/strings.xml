@@ -47,4 +47,10 @@
     <string name="del_title">Hapus dari daftar?</string>
     <string name="del_msg_done">Berkas yang sudah selesai tetap tersimpan di folder Download/KilatDown.</string>
     <string name="del_msg_partial">Unduhan dihentikan dan potongan yang sudah terunduh dibuang.</string>
+    <string name="update_title">KilatDown %1$s tersedia</string>
+    <string name="update_now">Perbarui</string>
+    <string name="update_later">Nanti</string>
+    <string name="update_retry">Coba lagi</string>
+    <string name="update_downloading">Mengunduh pembaruan… %1$d%%</string>
+    <string name="update_ready">Pasang sekarang</string>
 </resources>

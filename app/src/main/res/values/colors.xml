@@ -1,16 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Merek: biru kilat + hijau progres (nuansa IDM) -->
-    <color name="brand">#1F5FBF</color>
-    <color name="brand_dark">#16478F</color>
-    <color name="brand_container">#D8E4FA</color>
-    <color name="on_brand_container">#0B2A5C</color>
-    <color name="progress">#2E9D4C</color>
-    <color name="toolbar_bg">@color/brand</color>
-    <color name="toolbar_fg">#FFFFFF</color>
-    <color name="filter_bar_bg">#F2F5FA</color>
+    <!-- Merek mengikuti logo "Panah Neon": navy gelap + hijau neon.
+         Kontras diukur WCAG: teks hijau di baris putih 5,4:1; tombol neon di navy 10,7:1. -->
+    <color name="neon">#2BE08A</color>
+    <color name="neon_dark_text">#06291A</color>
+    <color name="navy">#0E141C</color>
 
-    <color name="st_running">#1F5FBF</color>
+    <color name="brand">#087A45</color>
+    <color name="brand_container">#D6F5E3</color>
+    <color name="on_brand_container">#053B22</color>
+    <color name="progress">#1FC97A</color>
+    <color name="toolbar_bg">@color/navy</color>
+    <color name="toolbar_fg">#E8F5EE</color>
+    <color name="toolbar_icon">@color/neon</color>
+
+    <color name="filter_bar_bg">#FFFFFF</color>
+    <color name="list_bg">#E4E9EF</color>
+    <color name="row_bg">#FFFFFF</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_container">#F2F5F8</color>
+    <color name="surface_container_high">#ECF0F4</color>
+    <color name="surface_container_highest">#E5EAF0</color>
+    <color name="surface_variant">#DDE3EA</color>
+    <color name="on_surface">#141A22</color>
+    <color name="on_surface_variant">#434A54</color>
+    <color name="outline">#727985</color>
+    <color name="outline_variant">#C2C9D3</color>
+
+    <!-- Tombol utama: di terang berbentuk ubin navy bertulisan neon, persis ikon logo -->
+    <color name="fab_bg">@color/navy</color>
+    <color name="fab_fg">@color/neon</color>
+    <color name="banner_bg">@color/navy</color>
+    <color name="banner_fg">#E8F5EE</color>
+    <color name="banner_btn_bg">@color/neon</color>
+    <color name="banner_btn_fg">@color/neon_dark_text</color>
+
+    <color name="st_running">#087A45</color>
     <color name="st_done">#2E7D32</color>
     <color name="st_error">#C62828</color>
     <color name="st_paused">#8A6D00</color>

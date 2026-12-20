@@ -77,5 +77,10 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 - **Rilis bertanda tangan**: keystore Seaghost Creative (RSA 4096, s/d 2054; kunci yang sama akan dipakai untuk Play), nama paket `com.seaghostcreative.kilatdown` (debug: `.debug`, bisa berdampingan). R8 + shrink resources: APK 16 MB → 4,3 MB; aturan keep NewPipe/Rhino terbukti: ekstraksi YouTube di build rilis tetap jalan.
 - **Lisensi**: GPL-3.0-or-later + syarat tambahan pasal 7 di `NOTICE` (kredit wajib di layar Tentang, tandai versi ubahan, nama/logo tidak dilisensikan); kepala SPDX + hak cipta di tiap berkas kode.
 
+## v0.6.2 "Banner pembaruan & tema logo" — teruji emulator API 34
+- **Banner pembaruan** (`Updater.kt`): cek GitHub Releases paling sering sekali sehari (daftar rilis, karena `releases/latest` melewatkan pre-release), banner "KilatDown X tersedia" + ringkasan 3 butir catatan rilis, tombol Nanti (versi itu tak ditawarkan lagi) / Perbarui (unduh ke cache, cek ukuran, serahkan ke penginstal via FileProvider). Bila izin "sumber tak dikenal" baru diberikan, pemasangan dilanjutkan otomatis saat kembali ke app. Saklar `BuildConfig.UPDATE_CHECK` (versi Play wajib false). Bukti e2e: build uji 0.6.0 → banner menawarkan 0.6.1 dari GitHub → unduh → izin → Update → terpasang versionCode 7.
+- **Tema mengikuti logo**: navy + hijau neon; rona ungu bawaan Material 3 dibuang dari permukaan, menu, dan dialog. Kontras diukur WCAG (teks hijau di baris putih 5,4:1; tombol 10,7:1 terang / 9,1:1 gelap). Latar daftar abu, baris berupa lembaran terpisah.
+- Petunjuk kolom header di dialog Properti tidak lagi tampil "***".
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

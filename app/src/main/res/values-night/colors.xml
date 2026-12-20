@@ -1,13 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="brand">#8AB4F8</color>
-    <color name="brand_container">#16478F</color>
-    <color name="on_brand_container">#D8E4FA</color>
-    <color name="progress">#5BC07A</color>
-    <color name="toolbar_bg">#1B1F26</color>
-    <color name="toolbar_fg">#E8EAED</color>
-    <color name="filter_bar_bg">#14171C</color>
-    <color name="st_running">#8AB4F8</color>
+    <color name="brand">#2BE08A</color>
+    <color name="brand_container">#12402B</color>
+    <color name="on_brand_container">#C9F7DD</color>
+    <color name="progress">#2BE08A</color>
+    <color name="toolbar_bg">#0A0F16</color>
+
+    <color name="filter_bar_bg">#141C27</color>
+    <color name="list_bg">#05070B</color>
+    <color name="row_bg">#141C27</color>
+    <color name="surface">#141C27</color>
+    <color name="surface_container">#18212D</color>
+    <color name="surface_container_high">#1D2733</color>
+    <color name="surface_container_highest">#232E3B</color>
+    <color name="surface_variant">#2E3946</color>
+    <color name="on_surface">#E8EDF2</color>
+    <color name="on_surface_variant">#B8C1CC</color>
+    <color name="outline">#87909C</color>
+    <color name="outline_variant">#36414E</color>
+
+    <color name="fab_bg">@color/neon</color>
+    <color name="fab_fg">@color/neon_dark_text</color>
+    <color name="banner_bg">#10261B</color>
+
+    <color name="st_running">#2BE08A</color>
     <color name="st_done">#81C995</color>
     <color name="st_error">#F28B82</color>
     <color name="st_paused">#FDD663</color>
