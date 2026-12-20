@@ -21,6 +21,11 @@
             android:title="@string/menu_connections"
             app:showAsAction="never" />
         <item
+            android:id="@+id/action_light_theme"
+            android:checkable="true"
+            android:title="@string/menu_light_theme"
+            app:showAsAction="never" />
+        <item
             android:id="@+id/action_ipv4"
             android:checkable="true"
             android:title="@string/menu_ipv4"

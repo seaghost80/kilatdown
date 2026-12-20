@@ -82,5 +82,8 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 - **Tema mengikuti logo**: navy + hijau neon; rona ungu bawaan Material 3 dibuang dari permukaan, menu, dan dialog. Kontras diukur WCAG (teks hijau di baris putih 5,4:1; tombol 10,7:1 terang / 9,1:1 gelap). Latar daftar abu, baris berupa lembaran terpisah.
 - Petunjuk kolom header di dialog Properti tidak lagi tampil "***".
 
+## v0.6.3 "Tema gelap bawaan" — teruji emulator API 34
+- Tema gelap jadi bawaan, tidak lagi mengikuti sistem; "Tema terang" bercentang di menu ⋮, tersimpan (`Repo.isLightTheme`). Bukti: sistem mode terang → app tetap gelap; centang → terang; lepas → gelap.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

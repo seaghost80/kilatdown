@@ -232,6 +232,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(R.id.action_ipv4)?.isChecked = Repo.isIpv4Only(this)
+        menu.findItem(R.id.action_light_theme)?.isChecked = Repo.isLightTheme(this)
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -243,6 +244,7 @@ class MainActivity : AppCompatActivity() {
             R.id.action_resume_all -> DownloadService.resumeAll(this)
             R.id.action_clear_done -> clearDone()
             R.id.action_about -> showAbout()
+            R.id.action_light_theme -> Repo.setLightTheme(this, !Repo.isLightTheme(this)) // layar dibuat ulang otomatis
             R.id.action_ipv4 -> {
                 val now = !Repo.isIpv4Only(this)
                 Repo.setIpv4Only(this, now)

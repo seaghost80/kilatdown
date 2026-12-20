@@ -9,6 +9,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Engine.appCtx = this
+        Repo.applyTheme(this) // bawaan gelap; terang hanya bila dipilih di menu
         // Preferensi IPv4 harus di-set SEBELUM kelas InetAddress termuat (init statis),
         // jadi tempatnya di sini: sangat awal dalam siklus hidup proses.
         val ipv4Only = Repo.isIpv4Only(this)

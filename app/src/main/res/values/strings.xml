@@ -53,4 +53,5 @@
     <string name="update_retry">Coba lagi</string>
     <string name="update_downloading">Mengunduh pembaruan… %1$d%%</string>
     <string name="update_ready">Pasang sekarang</string>
+    <string name="menu_light_theme">Tema terang</string>
 </resources>

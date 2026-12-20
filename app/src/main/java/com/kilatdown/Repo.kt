@@ -98,6 +98,20 @@ object Repo {
         // Default true: mayoritas jaringan seluler/DC bermasalah pada IPv6; bisa dimatikan user
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("ipv4_only", true)
 
+    /** Tema terang hanya bila dipilih pengguna; bawaannya gelap (sesuai logo). */
+    fun isLightTheme(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("tema_terang", false)
+
+    fun setLightTheme(context: Context, light: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("tema_terang", light).apply()
+        applyTheme(context)
+    }
+
+    fun applyTheme(context: Context) = androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
+        if (isLightTheme(context)) androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+        else androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+    )
+
     /** Berlaku setelah restart aplikasi (properti JVM dibaca sekali saat init). */
     fun setIpv4Only(context: Context, enabled: Boolean) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("ipv4_only", enabled).apply()
