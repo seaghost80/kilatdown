@@ -729,6 +729,10 @@ object TorrentClient {
 
         fun release(i: Int) = synchronized(lock) { inFlight.remove(i) }
 
+        // dideklarasikan sebelum worker: worker menambah peer hasil PEX ke pool
+        val pool = ArrayDeque<Peer>()
+        pool.addAll(peers)
+
         fun worker(peer: Peer) {
             var sock: Socket? = null
             var claimed = -1
@@ -770,6 +774,13 @@ object TorrentClient {
                 if (!hs.copyOfRange(27, 47).contentEquals(info.infoHash)) {
                     throw RuntimeException("Info hash peer tidak cocok (torrent berbeda?)")
                 }
+                // BEP 11 peer exchange: iklankan ut_pex bila peer memasang bit ekstensi
+                // hs = pstr(19)+reserved(8)+ih(20)+pid(20); bit ekstensi = reserved[5]
+                val peerExt = (hs[19 + 5].toInt() and 0x10) != 0
+                var peerPexId = -1
+                if (peerExt) {
+                    sendMsg(output, 20, byteArrayOf(0) + Bencode.encode(mapOf("m" to mapOf("ut_pex" to 1))))
+                }
                 sendMsg(output, 2, ByteArray(0)) // interested
                 var bitfield: BooleanArray? = null
                 var unchoked = false
@@ -799,6 +810,29 @@ object TorrentClient {
                     }
                     val (id, pl) = readMsg(input)
                     when (id) {
+                        20 -> if (peerExt && pl.isNotEmpty()) {
+                            if (pl[0] == 0.toByte()) {
+                                // extended handshake peer: pelajari id ut_pex peer
+                                @Suppress("UNCHECKED_CAST")
+                                val d = runCatching { Bencode.decode(pl.copyOfRange(1, pl.size)) as? Map<String, Any?> }.getOrNull()
+                                @Suppress("UNCHECKED_CAST")
+                                val m = d?.get("m") as? Map<String, Any?>
+                                peerPexId = (m?.get("ut_pex") as? Long)?.toInt() ?: -1
+                            } else if (peerPexId >= 0 && pl[0] == peerPexId.toByte()) {
+                                // BEP 11: added = peer baru (compact), nodes = node DHT (compact ber-IP)
+                                @Suppress("UNCHECKED_CAST")
+                                val d = runCatching { Bencode.decode(pl.copyOfRange(1, pl.size)) as? Map<String, Any?> }.getOrNull()
+                                if (d != null) {
+                                    (d["added"] as? ByteArray)?.let { extra ->
+                                        val np = Tracker.parsePeers(extra).filter { it != peer }
+                                        if (np.isNotEmpty()) synchronized(pool) {
+                                            np.forEach { p -> if (p !in pool) pool.addLast(p) }
+                                        }
+                                    }
+                                    (d["nodes"] as? ByteArray)?.let { Dht.addNodes(it) }
+                                }
+                            }
+                        }
                         0 -> unchoked = false
                         1 -> unchoked = true
                         5 -> {
@@ -878,8 +912,6 @@ object TorrentClient {
             }
         }
 
-        val pool = ArrayDeque<Peer>()
-        pool.addAll(peers)
         val active = AtomicInteger(0)
         val workers = CopyOnWriteArrayList<Thread>()
         fun sleepCancel(ms: Long) {

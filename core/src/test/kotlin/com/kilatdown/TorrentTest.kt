@@ -178,6 +178,60 @@ class TorrentTest {
         }
     }
 
+    @Test fun dhtWalkingMelaluiNodeTerdekat() {
+        // node A tidak punya peer tapi mengenali node B; klien harus walking ke B
+        val b = FakeDhtNode("127.0.0.1", 6881)
+        val a = FakeDhtNode("0.0.0.0", 1, extraNodes = listOf("127.0.0.1" to b.port), peersOverride = emptyList())
+        val old = Dht.bootstrapHosts
+        try {
+            Dht.bootstrapHosts = listOf("127.0.0.1:${a.port}")
+            val peers = Dht.getPeers(ByteArray(20) { 5 }, Tracker.newPeerId(), AtomicBoolean(false))
+            assertEquals(1, peers.size)
+            assertEquals(6881, peers[0].port)
+            assertEquals(1, a.queries.get())
+            assertEquals(1, b.queries.get(), "node hasil walking harus ikut ditanya")
+            assertTrue(Dht.table.isNotEmpty(), "node respons harus masuk routing table")
+        } finally {
+            Dht.bootstrapHosts = old
+            Dht.table.clear()
+            a.close()
+            b.close()
+        }
+    }
+
+    @Test fun pexMenambahPeerKePool() {
+        val dir = tempDir("pex")
+        Kilat.platform = TestPlatform(dir)
+        // throttle: unduhan cukup lambat supaya main-loop sempat spawn worker kedua
+        // dari peer hasil pex (fixture 300 KB tanpa throttle selesai < satu tick loop)
+        Engine.Limiter.kbps = 64
+        val fx = fixture()
+        val seederB = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash)
+        val seederA = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash, pexPeer = Peer("127.0.0.1", seederB.port))
+        FakeTracker(listOf("127.0.0.1" to seederA.port)).use { tracker ->
+            val torrent = benc(
+                linkedMapOf(
+                    "announce" to "http://127.0.0.1:${tracker.port}/announce",
+                    "info" to fx.infoMap
+                )
+            )
+            val tf = File(dir, "pex.torrent").apply { writeBytes(torrent) }
+            val task = DownloadTask(url = tf.absolutePath, fileName = "")
+            val latch = CountDownLatch(1)
+            Engine.start(task, 2) { t ->
+                if (t.status == Status.DONE || t.status == Status.ERROR) latch.countDown()
+            }
+            // Engine.start menyetel ulang limiter dari preferensi; pasang ulang setelahnya
+            Engine.Limiter.kbps = 64
+            assertTrue(latch.await(60, TimeUnit.SECONDS), "status=${task.status} err=${task.error}")
+            assertEquals(Status.DONE, task.status, task.error)
+            assertTrue(seederB.handshakes.get() >= 1, "klien harus connects ke peer hasil pex")
+            assertContentEquals(fx.content, File(task.savedPath!!).readBytes())
+        }
+        seederA.close()
+        seederB.close()
+    }
+
     @Test fun magnetTanpaTrackerEndToEndLewatDht() {
         val dir = tempDir("magnet-dht")
         Kilat.platform = TestPlatform(dir)
@@ -566,6 +620,16 @@ private fun benc(v: Any?): ByteArray {
 
 private fun sha1(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-1").digest(b)
 
+/** compact peer 6 byte: IPv4 + port big-endian. */
+private fun compact6(host: String, port: Int): ByteArray {
+    val ip = host.split(".").map { it.toInt().toByte() }.toByteArray()
+    return ip + byteArrayOf(((port shr 8) and 0xFF).toByte(), (port and 0xFF).toByte())
+}
+
+/** compact node info BEP 5: node ID 20 byte + IP:port 6 byte. */
+private fun compactNode(host: String, port: Int, seed: Int): ByteArray =
+    ByteArray(20) { (it + seed).toByte() } + compact6(host, port)
+
 /** Konten uji deterministik + torrent satu berkas + infoHash-nya. */
 private class Fixture(val content: ByteArray, val pieceLength: Int, val infoMap: Map<String, Any?>, val infoHash: ByteArray)
 
@@ -619,7 +683,14 @@ private class FakeTracker(val peers: List<Pair<String, Int>>) : AutoCloseable {
 // ---------- seeder peer BEP 3 palsu ----------
 
 /** Node DHT palsu (BEP 5 / KRPC atas UDP): menjawab get_peers dengan satu peer tetap. */
-private class FakeDhtNode(private val peerHost: String, private val peerPort: Int) : AutoCloseable {
+private class FakeDhtNode(
+    private val peerHost: String,
+    private val peerPort: Int,
+    /** node DHT tambahan dalam respons `nodes` (compact 26 byte ber-IP, BEP 5). */
+    private val extraNodes: List<Pair<String, Int>> = emptyList(),
+    /** ganti daftar peer respons `values`; null = [peerHost:peerPort]. */
+    private val peersOverride: List<Pair<String, Int>>? = null
+) : AutoCloseable {
     val sock = DatagramSocket(0)
     val port: Int get() = sock.localPort
     val queries = java.util.concurrent.atomic.AtomicInteger(0)
@@ -638,19 +709,17 @@ private class FakeDhtNode(private val peerHost: String, private val peerPort: In
                 if ((d["y"] as? ByteArray)?.toString(Charsets.ISO_8859_1) != "q") continue
                 if ((d["q"] as? ByteArray)?.toString(Charsets.ISO_8859_1) != "get_peers") continue
                 val txn = d["t"] as? ByteArray ?: continue
-                val ip = peerHost.split(".").map { it.toInt().toByte() }.toByteArray()
-                val peer6 = ip + byteArrayOf(((peerPort shr 8) and 0xFF).toByte(), (peerPort and 0xFF).toByte())
-                val resp = benc(
-                    mapOf(
-                        "t" to txn,
-                        "y" to "r".toByteArray(),
-                        "r" to mapOf(
-                            "id" to ByteArray(20) { (it + 3).toByte() },
-                            "token" to "tok".toByteArray(),
-                            "values" to listOf(peer6)
-                        )
-                    )
+                val list = peersOverride ?: listOf(peerHost to peerPort)
+                val r = mutableMapOf<String, Any?>(
+                    "id" to ByteArray(20) { (it + 3).toByte() },
+                    "token" to "tok".toByteArray()
                 )
+                if (list.isNotEmpty()) r["values"] = list.map { compact6(it.first, it.second) }
+                if (extraNodes.isNotEmpty()) {
+                    r["nodes"] = extraNodes.mapIndexed { i, n -> compactNode(n.first, n.second, i + 11) }
+                        .fold(ByteArray(0)) { acc, b -> acc + b }
+                }
+                val resp = benc(mapOf("t" to txn, "y" to "r".toByteArray(), "r" to r))
                 sock.send(DatagramPacket(resp, resp.size, p.address, p.port))
             } catch (_: Exception) {
             }
@@ -670,7 +739,9 @@ private class FakeSeeder(
     private val havePieces: (Int) -> Boolean = { true },
     private val corruptFirstBlockOfPiece0: Boolean = false,
     /** dict `info` bencoded — bila ada, seeder melayani metadata BEP 9 (jalur magnet). */
-    private val metadata: ByteArray? = null
+    private val metadata: ByteArray? = null,
+    /** Peer tambahan untuk pesan BEP 11 ut_pex (added). */
+    private val pexPeer: Peer? = null
 ) : AutoCloseable {
     val server = ServerSocket(0)
     val port: Int get() = server.localPort
@@ -678,6 +749,8 @@ private class FakeSeeder(
     /** true bila klien memasang bit ekstensi BEP 10 di handshake. */
     @Volatile var sawExtBit = false
     val metadataServed = java.util.concurrent.atomic.AtomicInteger(0)
+    /** Jumlah koneksi handshake diterima (amati pex: klien connects ke peer hasil pex). */
+    val handshakes = java.util.concurrent.atomic.AtomicInteger(0)
 
     @Volatile private var stop = false
     private val corrupted = AtomicBoolean(corruptFirstBlockOfPiece0)
@@ -690,6 +763,7 @@ private class FakeSeeder(
 
     private fun handle(s: Socket) {
         try {
+            handshakes.incrementAndGet()
             s.tcpNoDelay = true
             s.soTimeout = 30_000
             val input = DataInputStream(s.getInputStream())
@@ -697,7 +771,7 @@ private class FakeSeeder(
             // kirim handshake dulu (jangan baca dulu: deadlock seperti di klien)
             output.write(19)
             output.write("BitTorrent protocol".toByteArray(Charsets.ISO_8859_1))
-            output.write(ByteArray(8))
+            output.write(ByteArray(8).also { it[5] = 0x10 }) // bit ekstensi BEP 10/11
             output.write(infoHash)
             output.write(ByteArray(20))
             output.flush()
@@ -706,8 +780,8 @@ private class FakeSeeder(
             val hs = ByteArray(psl + 8 + 20 + 20)
             input.readFully(hs)
             if (!hs.copyOfRange(psl + 8, psl + 28).contentEquals(infoHash)) { s.close(); return }
-            // bit ekstensi BEP 10 di reserved klien (byte ke-5 dari reserved)
-            if ((hs[psl + 8 + 5].toInt() and 0x10) != 0) sawExtBit = true
+            // bit ekstensi BEP 10 di reserved klien: hs = pstr(19)+reserved(8)+ih+pid
+            if ((hs[psl + 5].toInt() and 0x10) != 0) sawExtBit = true
             // bitfield (MSB-first) lalu unchoke — urutan penting: bitfield dibaca sebelum claim
             val nPieces = (content.size + pieceLength - 1) / pieceLength
             val bf = ByteArray((nPieces + 7) / 8)
@@ -716,11 +790,19 @@ private class FakeSeeder(
             }
             send(output, 5, bf)
             send(output, 1, ByteArray(0))
-            // extended handshake (BEP 10): iklankan ut_metadata bila punya metadata
+            // extended handshake (BEP 9/10): metadata_size kunci TOP-LEVEL, m berisi daftar ekstensi
             val meta = metadata
+            val mDict = mutableMapOf<String, Any?>("ut_pex" to 1L)
+            val extTop = mutableMapOf<String, Any?>("m" to mDict)
             if (meta != null) {
-                send(output, 20, byteArrayOf(0) +
-                    benc(mapOf("m" to mapOf("ut_metadata" to 1L), "metadata_size" to meta.size.toLong())))
+                mDict["ut_metadata"] = 1L
+                extTop["metadata_size"] = meta.size.toLong()
+            }
+            send(output, 20, byteArrayOf(0) + benc(extTop))
+            // BEP 11: pesan pex — added = peer baru (compact 6 byte)
+            val pex = pexPeer
+            if (pex != null) {
+                send(output, 20, byteArrayOf(1) + benc(mapOf("added" to compact6(pex.host, pex.port))))
             }
             while (!stop) {
                 val msg = readMsg(input) ?: continue // keep-alive

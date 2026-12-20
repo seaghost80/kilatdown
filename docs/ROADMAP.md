@@ -175,7 +175,8 @@ Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu ba
 
 - **`Dht.kt`** (core, JVM murni, tanpa pustaka baru): KRPC atas UDP (bencode sudah ada), `get_peers` ke node bootstrap + kunci `nodes` torrent tanpa tracker; peer dikumpulkan dari `values`/`peers` respons; transaction id diverifikasi; timeout 2×4 dtk per node; pesan jujur bila swarm kosong.
 - **Engine**: `collectPeers` = tracker dulu, DHT fallback saat tracker kosong/mati atau magnet tanpa `tr=`; refill saat unduhan juga jatuh ke DHT. `TorrentInfo.seedNodes` mem-parse kunci `nodes` ([host, port]) sebagai seed DHT.
-- **Batas jujur**: tabel routing penuh + PE exchange (menjelajah node) belum — compact node info respons tidak membawa IP (BEP 5), walking butuh routing table yang tumbuh dari PE exchange; terdokumentasi di kode. `announce_peer` dilewati (download-only, tanpa seeding).
+- **Walking + tabel routing sederhana**: compact node info BEP 5 = 26 byte: node ID (20) + IP:port (6) — IP tersedia di ekor, jadi node hasil respons bisa langsung ditanya. `getPeers` iteratif: bootstrap/seed dulu, lalu node tabel diurut jarak XOR terdekat info-hash; tabel dedup node ID + cap usia (tanpa bucket Kademlia penuh/maintenance ping — pekerjaan lanjutan). `announce_peer` dilewati (download-only, tanpa seeding).
+- **PE exchange (BEP 11, `ut_pex`)**: worker peer mengiklankan `ut_pex` di extended handshake; pesan `added` (peer baru) masuk pool unduhan, `nodes` masuk tabel routing DHT — seed/peer leveraj bertambah secara alami.
 - **Uji core 21/21**: node KRPC palsu (get_peers → peer tetap), magnet tanpa `tr=` end-to-end lewat DHT (DONE + file identik + bit BEP 10), ERROR jujur bila bootstrap DHT mati.
 - **Bootstrap publik**: dht.libtorrent.org:2501, dht.transmissionbt.com:6881, router.bittorrent.com:6881 (data, bisa diganti untuk uji offline). Uji jaringan nyata belum dilakukan (lingkungan offline).
 
@@ -185,6 +186,14 @@ Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu ba
 - **Simpan**: part file tetap satu berkas kontigu (resume + sekuens tak berubah); saat 100%, `Engine.saveTreeToDownloads` memotong part per entri lewat metode Platform baru `storeTree`: desktop = folder `Download/<kategori>/<nama torrent>/<path>`; Android = MediaStore per-file di `Download/KilatDown/<kategori>/<nama>/<path>`. UI: tombol Buka pada task multi-file membuka folder (desktop) / menampilkan jalur folder (Android).
 - **Uji core 21/21**: E2E dua berkas (satu di subfolder) lintas piece → DONE, `a.bin` + `sub/b.bin` identik byte-per-byte dengan sumber, part file dihapus.
 - **Jebakan**: `TreeEntry` lives di package core — platform desktop butuh import eksplisit (compose desktop beda package).
+
+## Torrent — PE exchange (BEP 11) + walking DHT (20 Des 2026, belum rilis)
+
+- **Koreksi spek**: compact node info BEP 5 membawa IP (node ID 20 + IP:port 6 di ekor) — walking dan tabel routing menjadi mungkin; klaim lama "tanpa IP" salah dan sudah dibetulkan di kode + skill.
+- **Dht.getPeers iteratif**: seed bootstrap/`nodes` torrent dulu, lalu node tabel routing urut jarak XOR ke info-hash; tiap node sekali tanya; node respons masuk tabel (dedup ID, cap 128 usia).
+- **PE exchange**: extended handshake klien iklankan `ut_pex`; pesan pex peer: `added` → pool peer unduh, `nodes` → tabel DHT. Worker membaca pesan ext id peer setelah belajar id-nya dari extended handshake peer.
+- **Uji core 23/23**: node KRPC palsu dua tingkat (A kenali B → walking), E2E magnet tanpa tracker lewat DHT, E2E pex (peer kedua di-connect klien), ERROR jujur bootstrap mati.
+- **Jebakan baru**: (1) `metadata_size` extended handshake BEP 9 = kunci TOP-LEVEL, bukan di dalam `m` — klien yang membacanya di tempat salah menunggu tanpa batas; (2) bit ekstensi BEP 10 = `reserved[5]` = byte ke-5 dari reserved (index 19+5 dalam handshake yang dibaca setelah psl), bukan 19+8+5; (3) `Engine.start` menyetel ulang `Limiter` dari preferensi — uji yang butuh throttle harus set setelah start; (4) filter "sudah ditanya" harus pakai kunci host:port, bukan hex node ID.
 
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.
