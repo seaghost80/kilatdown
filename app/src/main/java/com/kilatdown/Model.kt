@@ -54,7 +54,7 @@ class DownloadTask(
     var subAInfo: String? = null,   // idem sub-stream audio
     var quality: String? = null,    // token kualitas: null=auto, "720", "audio", dst.
     var scheduleAt: Long? = null,   // epoch ms mulai otomatis (scheduler); null = tanpa jadwal
-    var headers: String? = null,    // baris "Nama: *** auth kustom per-task
+    var headers: String? = null,    // baris "Nama: nilai" (cookie/auth) kustom per-task
     var userAgent: String? = null,  // UA kustom per-task (null = UA bawaan engine)
     var sha256: String? = null,     // hash file hasil (dihitung otomatis pasca-DONE)
     var repeatRule: String? = null, // "D HH:mm" harian / "W<d> HH:mm" mingguan (d=2..8 Sen..Min ISO)

@@ -66,7 +66,7 @@ object Engine {
         Thread(r, "kilat-dl").apply { priority = Thread.MAX_PRIORITY }
     }
 
-    /** Limiter bandwidth global; kbps=*** berarti tanpa batas. */
+    /** Limiter bandwidth global; kbps <= 0 berarti tanpa batas. */
     object Limiter {
         @Volatile var kbps: Int = 0
         private var windowStart = System.currentTimeMillis()
@@ -108,7 +108,7 @@ object Engine {
         throw last ?: RuntimeException("probe gagal")
     }
 
-    /** Parse teks multi-baris "Nama: *** menjadi map header. */
+    /** Parse teks multi-baris "Nama: nilai" menjadi map header. */
     fun parseHeaders(raw: String?): Map<String, String> {
         val m = mutableMapOf<String, String>()
         raw?.lines()?.forEach { ln ->

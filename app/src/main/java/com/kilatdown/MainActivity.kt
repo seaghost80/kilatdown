@@ -421,7 +421,7 @@ class MainActivity : AppCompatActivity() {
             setTextIsSelectable(true)
         })
         val edHeaders = android.widget.EditText(this).apply {
-            hint = "Header opsional per-task, satu per baris: Nama: *** Cookie: ***"
+            hint = "Header opsional, satu per baris. Contoh:\nCookie: sesi=abc123\nReferer: https://contoh.com/"
             minLines = 3; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setText(t.headers ?: "")
         }
