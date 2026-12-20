@@ -6,6 +6,7 @@ package com.kilatdown
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -14,6 +15,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -247,6 +249,11 @@ object Engine {
         finalize: Boolean = true
     ) {
         Guard.check(task.url)
+        // === mode torrent: berkas .torrent (satu berkas per torrent; magnet ditolak jujur) ===
+        if (isTorrentSource(task.url)) {
+            runTorrentTask(task, maxConn, job, onChange)
+            return
+        }
         // === v0.3 mode video: YouTube (NewPipeExtractor) & HLS/m3u8 ===
         if (isYouTubeUrl(task.url)) {
             // Rip playlist: pecah jadi task per-video dengan setting auth/kualitas yang sama
@@ -1084,6 +1091,170 @@ object Engine {
         task.status = Status.DONE
         task.speedBps = 0.0
         onChange(task)
+    }
+
+    // ================= v0.4 mode torrent =================
+
+    /** Sumber torrent: berkas .torrent (path lokal / file:// / http) atau magnet (belum didukung). */
+    private fun isTorrentSource(url: String): Boolean {
+        val u = url.trim()
+        if (u.startsWith("magnet:", true)) return true
+        return u.substringBefore('?').substringBefore('#').lowercase().endsWith(".torrent")
+    }
+
+    private fun runTorrentTask(
+        task: DownloadTask, maxConn: Int,
+        job: Job, onChange: (DownloadTask) -> Unit
+    ) {
+        val url = task.url.trim()
+        if (url.startsWith("magnet:", true)) {
+            throw RuntimeException("Link magnet belum didukung di versi ini — gunakan berkas .torrent")
+        }
+        val META_CAP = 16L shl 20 // 16 MB: metainfo .torrent wajar jauh lebih kecil
+        // 1. Ambil metainfo .torrent. Path http masuk openHttp (Guard otomatis dijaga);
+        //    koneksi peer adalah TCP mentah ke IP:port, bukan URL, jadi Guard tidak berlaku padanya.
+        val metaBytes = when {
+            url.startsWith("file://", true) -> {
+                val f = File(URI(url))
+                if (!f.exists()) throw RuntimeException("Berkas .torrent tidak ditemukan: $url")
+                if (f.length() > META_CAP) throw RuntimeException("Berkas .torrent terlalu besar (>$META_CAP byte)")
+                f.readBytes()
+            }
+            url.startsWith("http://", true) || url.startsWith("https://", true) -> {
+                val c = openHttp(url)
+                try {
+                    if (c.responseCode !in 200..299) throw RuntimeException("HTTP ${c.responseCode} saat mengambil .torrent")
+                    val len = c.contentLengthLong
+                    if (len in 1..META_CAP) {
+                        c.inputStream.use { it.readBytes() }
+                    } else {
+                        // panjang tidak deklarasi / declare besar: baca bertahap dengan batas
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        c.inputStream.use { ins ->
+                            while (true) {
+                                val n = ins.read(buf)
+                                if (n <= 0) break
+                                if (out.size() + n > META_CAP) throw RuntimeException("Berkas .torrent terlalu besar (>$META_CAP byte)")
+                                out.write(buf, 0, n)
+                            }
+                        }
+                        out.toByteArray()
+                    }
+                } finally { runCatching { c.disconnect() } }
+            }
+            else -> {
+                val f = File(url)
+                if (!f.exists()) throw RuntimeException("Berkas .torrent tidak ditemukan: $url")
+                if (f.length() > META_CAP) throw RuntimeException("Berkas .torrent terlalu besar (>$META_CAP byte)")
+                f.readBytes()
+            }
+        }
+        val info = TorrentInfo.parse(metaBytes)
+        if (!info.singleFile) throw RuntimeException("Torrent multi-berkas belum didukung di versi ini")
+        if (task.fileName.isBlank()) {
+            task.fileName = info.name.take(120).replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_")
+        }
+        task.totalSize = info.totalLength
+        onChange(task)
+
+        // 2. Berkas part + bitmap resume. Part yang ukurannya cocok dipertahankan supaya
+        //    jeda/lanjut benar-benar lanjut, bukan mulai ulang.
+        val part = task.partFile()
+        if (!part.exists() || part.length() != info.totalLength) {
+            part.delete(); part.createNewFile()
+            task.torrentDone = null
+        }
+        RandomAccessFile(part, "rw").use { it.setLength(info.totalLength) }
+        val done = BooleanArray(info.nPieces)
+        var doneBytes = 0L
+        TorrentClient.decodeDone(task.torrentDone, info.nPieces)?.let { raw ->
+            for (i in 0 until info.nPieces) {
+                if ((raw[i / 8].toInt() and (1 shl (i % 8))) != 0) {
+                    done[i] = true
+                    doneBytes += info.pieceLenAt(i)
+                }
+            }
+        }
+        task.transientDone = doneBytes
+        onChange(task)
+
+        // 3. Unduh: piece diambil berurutan dari depan (rasa unduhan biasa), satu peer
+        //    memegang satu piece; peer habis -> announce ulang ke tracker.
+        val peerId = Tracker.newPeerId()
+        val speed = SpeedWindow()
+        val progress = AtomicLong(doneBytes)
+        val ticker = Thread {
+            while (!job.cancel.get()) {
+                task.speedBps = speed.rate()
+                task.transientDone = progress.get()
+                onChange(task)
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            TorrentClient.download(
+                info = info,
+                peers = announcePeers(info, peerId, doneBytes, "started"),
+                part = part,
+                done = done,
+                maxConn = maxConn,
+                cancel = job.cancel,
+                speed = speed,
+                peerId = peerId,
+                progress = progress,
+                refillPeers = { announcePeers(info, peerId, progress.get(), "") },
+                onPieceDone = { task.torrentDone = TorrentClient.encodeDone(it) }
+            )
+        } finally {
+            ticker.interrupt()
+        }
+        if (job.cancel.get()) {
+            // jeda/batal: simpan bitmap piece supaya bisa resume; laporkan berhenti ke tracker
+            task.torrentDone = TorrentClient.encodeDone(done)
+            task.speedBps = 0.0
+            task.status = if (job.paused.get()) Status.PAUSED else Status.CANCELED
+            onChange(task)
+            runCatching { announcePeers(info, peerId, progress.get(), "stopped") }
+            return
+        }
+        if (part.length() != info.totalLength) {
+            throw RuntimeException("Ukuran akhir torrent salah (${part.length()}/${info.totalLength})")
+        }
+        runCatching { announcePeers(info, peerId, info.totalLength, "completed") }
+        task.transientDone = info.totalLength
+        task.torrentDone = null
+        val saved = saveToDownloads(task, part)
+        task.savedPath = saved
+        task.status = Status.DONE
+        task.speedBps = 0.0
+        onChange(task)
+    }
+
+    /** Announce ke semua tracker sampai dapat peer; lempar bila semuanya gagal/kosong. */
+    private fun announcePeers(info: TorrentInfo, peerId: ByteArray, doneBytes: Long, event: String): List<Peer> {
+        val all = mutableListOf<Peer>()
+        var lastErr: String? = null
+        for (u in info.announceUrls) {
+            try {
+                val peers = if (u.startsWith("udp://", true)) {
+                    Tracker.announceUdp(
+                        u, info.infoHash, peerId, doneBytes, info.totalLength - doneBytes,
+                        when (event) { "started" -> 2; "completed" -> 1; "stopped" -> 3; else -> 0 }
+                    )
+                } else {
+                    Tracker.announceHttp(u, info.infoHash, peerId, doneBytes, info.totalLength - doneBytes, event)
+                }
+                all += peers
+                if (all.isNotEmpty()) break // tracker pertama yang memberi peer sudah cukup
+            } catch (e: Exception) {
+                lastErr = e.message
+            }
+        }
+        if (all.isEmpty()) {
+            throw RuntimeException("Tracker tidak memberi peer" + (lastErr?.let { ": $it" } ?: ""))
+        }
+        return all
     }
 
     internal class SpeedWindow {

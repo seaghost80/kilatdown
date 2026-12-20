@@ -1,0 +1,661 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Seaghost Creative. Lihat berkas NOTICE untuk syarat tambahan (kredit & nama/logo).
+
+package com.kilatdown
+
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+
+/** Alamat peer (IP:port) hasil announce tracker. */
+class Peer(val host: String, val port: Int) {
+    override fun toString() = "$host:$port"
+    override fun equals(other: Any?) = other is Peer && host == other.host && port == other.port
+    override fun hashCode() = host.hashCode() * 31 + port
+}
+
+/**
+ * Decoder bencode (BEP 3). Nilai decoded: Long | ByteArray | List<Any?> | Map<String, Any?>.
+ * String diperlakukan sebagai byte mentah (aman untuk data biner seperti hash piece);
+ * teks nama/judul tinggal di-UTF-8-kan pemakainya.
+ */
+object Bencode {
+    fun decode(bytes: ByteArray): Any? = Cursor(bytes).value()
+
+    /** Decode dict teratas sekaligus rentang byte mentah nilai kunci "info" (untuk info-hash). */
+    fun decodeTopWithInfoSpan(bytes: ByteArray): Pair<Map<String, Any?>, ByteArray> {
+        val c = Cursor(bytes)
+        c.expect('d'.code.toByte())
+        val map = LinkedHashMap<String, Any?>()
+        var infoStart = -1
+        var infoEnd = -1
+        while (c.peek() != 'e'.code.toByte()) {
+            val k = String(c.rawString(), Charsets.UTF_8)
+            val s = c.pos
+            val v = c.value()
+            map[k] = v
+            if (k == "info") { infoStart = s; infoEnd = c.pos }
+        }
+        c.expect('e'.code.toByte())
+        if (infoStart < 0) throw IllegalArgumentException("Metadata 'info' tidak ditemukan")
+        return Pair(map, bytes.copyOfRange(infoStart, infoEnd))
+    }
+
+    private class Cursor(val b: ByteArray) {
+        var pos = 0
+        private var depth = 0
+
+        fun peek(): Byte {
+            if (pos >= b.size) throw IllegalArgumentException("bencode: data habis di offset $pos")
+            return b[pos]
+        }
+
+        fun expect(x: Byte) {
+            val p = peek()
+            if (p != x) {
+                throw IllegalArgumentException("bencode: offset $pos diharapkan '${x.toInt().toChar()}', dapat '${p.toInt().toChar()}'")
+            }
+            pos++
+        }
+
+        fun value(): Any? {
+            if (++depth > 64) throw IllegalArgumentException("bencode: nesting terlalu dalam")
+            try {
+                return when (peek()) {
+                    'd'.code.toByte() -> dict()
+                    'l'.code.toByte() -> list()
+                    'i'.code.toByte() -> integer()
+                    else -> rawString()
+                }
+            } finally { depth-- }
+        }
+
+        private fun dict(): Map<String, Any?> {
+            expect('d'.code.toByte())
+            val m = LinkedHashMap<String, Any?>()
+            while (peek() != 'e'.code.toByte()) {
+                val k = String(rawString(), Charsets.UTF_8)
+                m[k] = value()
+            }
+            expect('e'.code.toByte())
+            return m
+        }
+
+        private fun list(): List<Any?> {
+            expect('l'.code.toByte())
+            val l = ArrayList<Any?>()
+            while (peek() != 'e'.code.toByte()) l.add(value())
+            expect('e'.code.toByte())
+            return l
+        }
+
+        private fun integer(): Long {
+            expect('i'.code.toByte())
+            val sb = StringBuilder()
+            while (peek() != 'e'.code.toByte()) { sb.append(peek().toInt().toChar()); pos++ }
+            expect('e'.code.toByte())
+            val s = sb.toString()
+            return s.toLongOrNull() ?: throw IllegalArgumentException("bencode: integer rusak '$s'")
+        }
+
+        fun rawString(): ByteArray {
+            val sb = StringBuilder()
+            while (peek() != ':'.code.toByte()) { sb.append(peek().toInt().toChar()); pos++ }
+            expect(':'.code.toByte())
+            if (sb.length > 9) throw IllegalArgumentException("bencode: panjang string tidak wajar")
+            val n = sb.toString().toIntOrNull() ?: throw IllegalArgumentException("bencode: panjang string rusak")
+            if (n < 0 || pos + n > b.size) throw IllegalArgumentException("bencode: string di luar batas data")
+            val out = b.copyOfRange(pos, pos + n)
+            pos += n
+            return out
+        }
+    }
+}
+
+/** Metadata .torrent hasil parse. Prototipe ini mendukung torrent SATU berkas. */
+class TorrentInfo private constructor(
+    val name: String,
+    val totalLength: Long,
+    val pieceLength: Int,
+    val pieceHashes: List<ByteArray>,
+    val infoHash: ByteArray,
+    val announceUrls: List<String>,
+    val singleFile: Boolean
+) {
+    val nPieces: Int get() = pieceHashes.size
+
+    /** Panjang byte piece ke-i (piece terakhir boleh lebih pendek). */
+    fun pieceLenAt(i: Int): Long = minOf(pieceLength.toLong(), totalLength - i.toLong() * pieceLength)
+
+    companion object {
+        fun parse(bytes: ByteArray): TorrentInfo {
+            val (root, infoRaw) = Bencode.decodeTopWithInfoSpan(bytes)
+            val infoHash = MessageDigest.getInstance("SHA-1").digest(infoRaw)
+            @Suppress("UNCHECKED_CAST")
+            val info = root["info"] as? Map<String, Any?>
+                ?: throw IllegalArgumentException("Metadata 'info' bukan dict")
+            val name = (info["name"] as? ByteArray)?.toString(Charsets.UTF_8)?.trim()?.ifBlank { null } ?: "torrent"
+            val pieceLength = (info["piece length"] as? Long)?.toInt() ?: 0
+            if (pieceLength <= 0 || pieceLength > (1 shl 25)) {
+                throw IllegalArgumentException("'piece length' tidak wajar: $pieceLength")
+            }
+            val piecesRaw = info["pieces"] as? ByteArray
+                ?: throw IllegalArgumentException("'pieces' tidak ada")
+            if (piecesRaw.isEmpty() || piecesRaw.size % 20 != 0) {
+                throw IllegalArgumentException("'pieces' rusak (ukuran ${piecesRaw.size} byte)")
+            }
+            val hashes = ArrayList<ByteArray>(piecesRaw.size / 20)
+            for (i in piecesRaw.indices step 20) hashes.add(piecesRaw.copyOfRange(i, i + 20))
+            val single = info["length"] as? Long
+            val files = info["files"] as? List<*>
+            if (single == null && files == null) throw IllegalArgumentException("Torrent tanpa 'length' maupun 'files'")
+            val total = single ?: files!!.sumOf { f ->
+                @Suppress("UNCHECKED_CAST")
+                ((f as? Map<String, Any?>)?.get("length") as? Long) ?: 0L
+            }
+            if (total <= 0) throw IllegalArgumentException("Ukuran torrent tidak valid: $total")
+            val nExpected = ((total + pieceLength - 1) / pieceLength).toInt()
+            if (hashes.size != nExpected) {
+                throw IllegalArgumentException("Jumlah hash piece (${hashes.size}) tidak cocok dengan ukuran torrent ($nExpected)")
+            }
+            val urls = buildList {
+                (root["announce"] as? ByteArray)?.toString(Charsets.UTF_8)?.trim()
+                    ?.takeIf { it.isNotEmpty() }?.let { add(it) }
+                (root["announce-list"] as? List<*>)?.forEach { tier ->
+                    (tier as? List<*>)?.forEach { u ->
+                        (u as? ByteArray)?.toString(Charsets.UTF_8)?.trim()
+                            ?.takeIf { it.isNotEmpty() }?.let { add(it) }
+                    }
+                }
+            }.filter { it.isNotEmpty() }.distinct()
+            return TorrentInfo(name.take(200), total, pieceLength, hashes, infoHash, urls, single != null)
+        }
+    }
+}
+
+/**
+ * Tracker announce: HTTP (compact peer list) dan UDP (BEP 15).
+ * Semua koneksi HTTP melewati Guard.check() sesuai aturan repo.
+ */
+object Tracker {
+    private const val UDP_MAGIC = 0x41727101980L
+    private const val HEX = "0123456789ABCDEF"
+
+    /** peer_id 20 byte: 12+ byte acak, lalu ditimpa prefiks "-KT0001-" di depan. */
+    fun newPeerId(): ByteArray {
+        val id = ByteArray(20)
+        SecureRandom().nextBytes(id)
+        "-KT0001-".encodeToByteArray().copyInto(id)
+        return id
+    }
+
+    fun announceHttp(baseUrl: String, infoHash: ByteArray, peerId: ByteArray, downloaded: Long, left: Long, event: String): List<Peer> {
+        Guard.check(baseUrl)
+        require(infoHash.size == 20 && peerId.size == 20) { "info_hash/peer_id harus 20 byte" }
+        val qs = StringBuilder()
+        qs.append("info_hash=").append(pct(infoHash))
+        qs.append("&peer_id=").append(pct(peerId))
+        qs.append("&port=6881&uploaded=0&downloaded=").append(downloaded)
+        qs.append("&left=").append(left).append("&compact=1")
+        if (event.isNotEmpty()) qs.append("&event=").append(event)
+        val full = baseUrl + (if (baseUrl.contains('?')) '&' else '?') + qs
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(full).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                setRequestProperty("User-Agent", "KilatDown (torrent)")
+            }
+            if (conn.responseCode !in 200..299) throw RuntimeException("Tracker HTTP ${conn.responseCode}")
+            val body = conn.inputStream.use { ins ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                val cap = 1 shl 20
+                while (out.size() < cap) {
+                    val n = ins.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, minOf(n, cap - out.size()))
+                }
+                out.toByteArray()
+            }
+            @Suppress("UNCHECKED_CAST")
+            val root = Bencode.decode(body) as? Map<String, Any?>
+                ?: throw RuntimeException("Respons tracker bukan bencode")
+            (root["failure reason"] as? ByteArray)?.let {
+                throw RuntimeException("Tracker: " + it.toString(Charsets.UTF_8))
+            }
+            return parsePeers(root["peers"])
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    /** event UDP BEP 15: 0=none, 1=completed, 2=started, 3=stopped. */
+    fun announceUdp(baseUrl: String, infoHash: ByteArray, peerId: ByteArray, downloaded: Long, left: Long, event: Int): List<Peer> {
+        Guard.check(baseUrl)
+        require(infoHash.size == 20 && peerId.size == 20) { "info_hash/peer_id harus 20 byte" }
+        // java.net.URL tak mengenal protokol udp -> urai manual: udp://[user@]host[:port]/path
+        val hostPort = baseUrl.substringAfter("://").substringBefore('/')
+            .substringAfter('@') // buang userinfo bila ada
+        val host = hostPort.substringBefore(':').ifBlank { throw RuntimeException("Host tracker UDP kosong: $baseUrl") }
+        val port = if (hostPort.contains(':')) hostPort.substringAfter(':').toIntOrNull() ?: 6969 else 6969
+        val addr = InetAddress.getByName(host)
+        val sock = java.net.DatagramSocket()
+        sock.soTimeout = 5_000
+        val rnd = SecureRandom()
+        try {
+            fun xfer(req: ByteArray, valid: (ByteBuffer) -> Boolean): ByteArray {
+                var last: Exception? = null
+                repeat(3) {
+                    try {
+                        sock.send(java.net.DatagramPacket(req, req.size, addr, port))
+                        val resp = java.net.DatagramPacket(ByteArray(4096), 4096)
+                        sock.receive(resp)
+                        val bb = ByteBuffer.wrap(resp.data, 0, resp.length)
+                        if (valid(bb)) return resp.data.copyOf(resp.length)
+                        throw RuntimeException("Respons tracker UDP tidak valid")
+                    } catch (e: Exception) { last = e }
+                }
+                throw RuntimeException("Tracker UDP tidak merespons (${last?.message ?: "timeout"})")
+            }
+            val txn = rnd.nextInt()
+            val connResp = xfer(
+                ByteBuffer.allocate(16).putLong(UDP_MAGIC).putInt(0).putInt(txn).array()
+            ) { bb -> bb.getInt(0) == 0 && bb.getInt(4) == txn }
+            val connId = ByteBuffer.wrap(connResp).getLong(8)
+            val txn2 = rnd.nextInt()
+            val annResp = xfer(
+                ByteBuffer.allocate(98)
+                    .putLong(connId).putInt(1).putInt(txn2)
+                    .put(infoHash).put(peerId)
+                    .putLong(downloaded).putLong(left).putLong(0)
+                    .putInt(event).putInt(0).putInt(rnd.nextInt()).putInt(-1).putShort(6881.toShort())
+                    .array()
+            ) { bb -> bb.getInt(0) == 1 && bb.getInt(4) == txn2 && bb.limit() >= 20 }
+            val ab = ByteBuffer.wrap(annResp)
+            if (ab.getInt(0) == 3) {
+                val msg = runCatching {
+                    (Bencode.decode(annResp.copyOfRange(8, annResp.size)) as? ByteArray)
+                        ?.toString(Charsets.UTF_8)
+                }.getOrNull() ?: "tanpa pesan"
+                throw RuntimeException("Tracker UDP: $msg")
+            }
+            return parsePeers(annResp.copyOfRange(20, annResp.size))
+        } finally {
+            sock.close()
+        }
+    }
+
+    internal fun parsePeers(v: Any?): List<Peer> {
+        val ipv4Only = Repo.isIpv4Only()
+        return when (v) {
+            is ByteArray -> {
+                if (v.size < 6 || v.size % 6 != 0) emptyList()
+                else (0 until v.size / 6).mapNotNull { i ->
+                    val port = ((v[i * 6 + 4].toInt() and 0xFF) shl 8) or (v[i * 6 + 5].toInt() and 0xFF)
+                    if (port < 1 || port > 65535) null
+                    else Peer(
+                        "${v[i * 6].toInt() and 0xFF}.${v[i * 6 + 1].toInt() and 0xFF}." +
+                            "${v[i * 6 + 2].toInt() and 0xFF}.${v[i * 6 + 3].toInt() and 0xFF}",
+                        port
+                    )
+                }
+            }
+            is List<*> -> v.mapNotNull { e ->
+                @Suppress("UNCHECKED_CAST")
+                val m = e as? Map<String, Any?> ?: return@mapNotNull null
+                val host = (m["ip"] as? ByteArray)?.toString(Charsets.UTF_8)?.trim()?.ifBlank { null }
+                    ?: return@mapNotNull null
+                val port = (m["port"] as? Long)?.toInt() ?: 0
+                if (port < 1 || port > 65535) return@mapNotNull null
+                if (ipv4Only && host.contains(':')) null else Peer(host, port)
+            }
+            else -> emptyList()
+        }
+    }
+
+    private fun pct(b: ByteArray): String {
+        val sb = StringBuilder(b.size * 3)
+        for (x in b) {
+            val v = x.toInt() and 0xFF
+            val ok = v in 0x30..0x39 || v in 0x41..0x5A || v in 0x61..0x7A ||
+                v == '-'.code || v == '.'.code || v == '_'.code || v == '~'.code
+            if (ok) sb.append(v.toChar())
+            else { sb.append('%'); sb.append(HEX[v ushr 4]); sb.append(HEX[v and 0xF]) }
+        }
+        return sb.toString()
+    }
+}
+
+/**
+ * Client peer BEP 3 + orkestrasi unduhan. Piece diambil SEKUENSIAL (0,1,2,...)
+ * supaya berkas terisi dari depan — rasa unduhan biasa, bukan swarm acak.
+ * Satu piece dikerjakan satu peer; piece gagal verifikasi diulang maks 3x lalu
+ * gagal jujur (bukan diam-diam korup).
+ */
+object TorrentClient {
+    private const val TAG = "KilatDown"
+    private const val BLOCK = 1 shl 14 // 16 KiB
+    private const val BAD_PIECE_LIMIT = 3
+    private const val MAX_MSG = 4 shl 20
+    private const val STALL_LIMIT_MS = 10 * 60_000L
+
+    /** Bitmap piece -> base64 (disimpan di task untuk resume). */
+    fun encodeDone(done: BooleanArray): String =
+        java.util.Base64.getEncoder().encodeToString(
+            ByteArray((done.size + 7) / 8).also { out ->
+                for (i in done.indices) if (done[i]) out[i / 8] = (out[i / 8].toInt() or (1 shl (i % 8))).toByte()
+            }
+        )
+
+    /** base64 -> bitmap; null bila rusak/panjang tidak cocok. */
+    fun decodeDone(encoded: String?, n: Int): ByteArray? {
+        if (encoded.isNullOrBlank()) return null
+        val raw = runCatching { java.util.Base64.getDecoder().decode(encoded) }.getOrNull() ?: return null
+        return if (raw.size == (n + 7) / 8) raw else null
+    }
+
+    internal fun download(
+        info: TorrentInfo,
+        peers: List<Peer>,
+        part: File,
+        done: BooleanArray,
+        maxConn: Int,
+        cancel: AtomicBoolean,
+        speed: Engine.SpeedWindow,
+        peerId: ByteArray,
+        progress: AtomicLong,
+        refillPeers: () -> List<Peer>,
+        onPieceDone: ((BooleanArray) -> Unit)? = null
+    ) {
+        require(done.size == info.nPieces) { "ukuran bitmap != jumlah piece" }
+        require(info.totalLength <= Int.MAX_VALUE.toLong()) { "torrent terlalu besar untuk prototipe ini" }
+        val n = info.nPieces
+        val lock = Any()
+        val inFlight = HashMap<Int, Thread>()
+        val badPieces = ConcurrentHashMap<Int, Int>()
+        val doneCount = AtomicInteger(0)
+        val fatal = AtomicReference<Exception?>()
+        val sockets = CopyOnWriteArrayList<Socket>()
+        val raf = RandomAccessFile(part, "rw")
+        for (i in 0 until n) if (done[i]) doneCount.incrementAndGet()
+
+        fun allDone() = doneCount.get() >= n
+
+        fun claim(t: Thread, skip: (Int) -> Boolean): Int? = synchronized(lock) {
+            for (i in 0 until n) {
+                if (!done[i] && !inFlight.containsKey(i) && !skip(i)) {
+                    inFlight[i] = t
+                    return@synchronized i
+                }
+            }
+            null
+        }
+
+        fun release(i: Int) = synchronized(lock) { inFlight.remove(i) }
+
+        fun sendMsg(out: DataOutputStream, id: Int, payload: ByteArray) {
+            val bb = ByteBuffer.allocate(5 + payload.size)
+            bb.putInt(1 + payload.size).put(id.toByte()).put(payload)
+            out.write(bb.array())
+            out.flush()
+        }
+
+        fun readMsg(input: DataInputStream): Pair<Int, ByteArray> {
+            val lenB = ByteArray(4)
+            input.readFully(lenB)
+            val len = intAt(lenB, 0)
+            if (len == 0) return -1 to ByteArray(0) // keep-alive
+            if (len < 1 || len > MAX_MSG) throw RuntimeException("Panjang pesan peer aneh: $len")
+            val body = ByteArray(len)
+            input.readFully(body)
+            return (body[0].toInt() and 0xFF) to body.copyOfRange(1, body.size)
+        }
+
+        fun worker(peer: Peer) {
+            var sock: Socket? = null
+            var claimed = -1
+            var buf: ByteArray? = null
+            var gotBlocks: BooleanArray? = null // flag per blok (anti hitung ganda saat retry)
+            var gotCount = 0
+            var blockCount = 0
+            var pieceLen = 0L
+            fun requestPiece(out: DataOutputStream, idx: Int, len: Long) {
+                var begin = 0L
+                while (begin < len) {
+                    val l = minOf(BLOCK.toLong(), len - begin).toInt()
+                    sendMsg(out, 6, ByteBuffer.allocate(12).putInt(idx).putInt(begin.toInt()).putInt(l).array())
+                    begin += l
+                }
+            }
+            try {
+                val s = Socket()
+                sock = s
+                sockets.add(s)
+                s.connect(InetSocketAddress(peer.host, peer.port), 10_000)
+                s.soTimeout = 30_000
+                s.tcpNoDelay = true
+                val input = DataInputStream(s.getInputStream())
+                val output = DataOutputStream(s.getOutputStream())
+                // --- handshake ---
+                // KIRIM dulu baru baca: kalau dua-duanya baca dulu, deadlock (kedua pihak
+                // menunggu read yang tak akan pernah datang) sampai soTimeout membunuh worker.
+                val outHs = ByteBuffer.allocate(68)
+                    .put(19.toByte()).put("BitTorrent protocol".toByteArray(Charsets.ISO_8859_1))
+                    .put(ByteArray(8)).put(info.infoHash).put(peerId)
+                output.write(outHs.array())
+                output.flush()
+                val psl = input.readUnsignedByte()
+                if (psl != 19) throw RuntimeException("Peer bukan BitTorrent (pstrlen=$psl)")
+                val hs = ByteArray(19 + 8 + 20 + 20)
+                input.readFully(hs)
+                if (!hs.copyOfRange(27, 47).contentEquals(info.infoHash)) {
+                    throw RuntimeException("Info hash peer tidak cocok (torrent berbeda?)")
+                }
+                sendMsg(output, 2, ByteArray(0)) // interested
+                var bitfield: BooleanArray? = null
+                var unchoked = false
+                val missing = HashSet<Int>() // piece yang dilaporkan TIDAK dimiliki peer ini
+                while (!cancel.get() && !allDone() && fatal.get() == null) {
+                    // ambil kerja bila di-uncoke dan belum memegang piece
+                    if (unchoked && claimed < 0) {
+                        val idx = claim(Thread.currentThread()) { it in missing }
+                        if (idx != null) {
+                            val bf = bitfield
+                            val punya = bf == null || (idx < bf.size && bf[idx])
+                            if (!punya) {
+                                missing += idx // peer ini tidak punya piece itu; coba piece lain segera
+                                release(idx)
+                                continue
+                            } else {
+                                claimed = idx
+                                pieceLen = info.pieceLenAt(idx)
+                                val pl2 = pieceLen.toInt()
+                                buf = ByteArray(pl2)
+                                blockCount = (pl2 + BLOCK - 1) / BLOCK
+                                gotBlocks = BooleanArray(blockCount)
+                                gotCount = 0
+                                requestPiece(output, idx, pieceLen)
+                            }
+                        }
+                    }
+                    val (id, pl) = readMsg(input)
+                    when (id) {
+                        0 -> unchoked = false
+                        1 -> unchoked = true
+                        5 -> {
+                            val bf = parseBitfield(pl)
+                            bitfield = bf
+                            // peer menyatakan punya piece ini -> keluarkan dari daftar "tidak punya"
+                            missing.removeIf { it < bf.size && bf[it] }
+                        }
+                        4 -> if (pl.size >= 4) {
+                            val idx = intAt(pl, 0)
+                            if (bitfield != null && idx < bitfield!!.size) bitfield!![idx] = true
+                            missing.remove(idx)
+                        }
+                        7 -> {
+                            val gb = gotBlocks
+                            if (claimed >= 0 && buf != null && gb != null && pl.size >= 8) {
+                                val idx = intAt(pl, 0)
+                                val begin = intAt(pl, 4)
+                                val data = pl.copyOfRange(8, pl.size)
+                                if (idx == claimed && data.isNotEmpty() && begin + data.size <= pieceLen.toInt()) {
+                                    val bi = begin / BLOCK
+                                    if (bi in gb.indices && !gb[bi]) {
+                                        gb[bi] = true
+                                        gotCount++
+                                        System.arraycopy(data, 0, buf!!, begin, data.size)
+                                        speed.tick(data.size.toLong())
+                                        progress.addAndGet(data.size.toLong())
+                                        Engine.Limiter.acquire(data.size.toLong())
+                                    }
+                                    if (gotCount >= blockCount) {
+                                        val digest = MessageDigest.getInstance("SHA-1").digest(buf!!)
+                                        if (digest.contentEquals(info.pieceHashes[claimed])) {
+                                            synchronized(raf) {
+                                                raf.seek(claimed.toLong() * info.pieceLength)
+                                                raf.write(buf!!, 0, pieceLen.toInt())
+                                            }
+                                            synchronized(lock) {
+                                                done[claimed] = true
+                                                inFlight.remove(claimed)
+                                                doneCount.incrementAndGet()
+                                                // bitmap di-snapshot di dalam lock yang sama dengan penandaan done
+                                                onPieceDone?.invoke(done.copyOf())
+                                            }
+                                            Log.i(TAG, "piece ${claimed + 1}/$n selesai (${fmtSize(pieceLen)})")
+                                            claimed = -1; buf = null; gotBlocks = null; gotCount = 0
+                                        } else {
+                                            val tries = (badPieces[claimed] ?: 0) + 1
+                                            badPieces[claimed] = tries
+                                            if (tries >= BAD_PIECE_LIMIT) {
+                                                fatal.set(
+                                                    RuntimeException(
+                                                        "Piece ${claimed + 1} gagal verifikasi ${BAD_PIECE_LIMIT}x — " +
+                                                            "torrent korup atau peer jahat"
+                                                    )
+                                                )
+                                            } else {
+                                                Log.w(TAG, "hash piece ${claimed + 1} salah — minta ulang ($tries/$BAD_PIECE_LIMIT)")
+                                                gotBlocks = BooleanArray(blockCount)
+                                                gotCount = 0
+                                                requestPiece(output, claimed, pieceLen)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // 4 (have), 5 (bitfield), 8 (cancel), 20 (extended): belum dipakai
+                    }
+                }
+            } catch (e: Exception) {
+                if (!cancel.get() && !allDone() && fatal.get() == null) {
+                    Log.w(TAG, "peer ${peer.host}:${peer.port} putus: ${e.message}")
+                }
+            } finally {
+                if (claimed >= 0) release(claimed)
+                sock?.let { sockets.remove(it); runCatching { it.close() } }
+            }
+        }
+
+        val pool = ArrayDeque<Peer>()
+        pool.addAll(peers)
+        val active = AtomicInteger(0)
+        val workers = CopyOnWriteArrayList<Thread>()
+        fun sleepCancel(ms: Long) {
+            val end = System.currentTimeMillis() + ms
+            while (!cancel.get() && System.currentTimeMillis() < end) {
+                try { Thread.sleep(minOf(100L, end - System.currentTimeMillis())) } catch (_: InterruptedException) { return }
+            }
+        }
+        try {
+            var emptyAnnounces = 0
+            var lastBytes = progress.get()
+            var lastProgressAt = System.currentTimeMillis()
+            while (!cancel.get() && !allDone() && fatal.get() == null) {
+                // watchdog: tidak ada satu byte pun masuk selama STALL_LIMIT -> swarm mati
+                val cur = progress.get()
+                if (cur != lastBytes) {
+                    lastBytes = cur; lastProgressAt = System.currentTimeMillis()
+                } else if (System.currentTimeMillis() - lastProgressAt > STALL_LIMIT_MS) {
+                    throw RuntimeException(
+                        "Unduhan torrent macet: tidak ada data masuk selama ${STALL_LIMIT_MS / 60000} menit — " +
+                            "peer yang tersedia tidak punya piece yang dibutuhkan"
+                    )
+                }
+                // pasang koneksi baru selama di bawah batas dan masih ada peer
+                if (active.get() < maxConn) {
+                    synchronized(pool) {
+                        while (active.get() < maxConn && pool.isNotEmpty() && !allDone() && !cancel.get()) {
+                            val p = pool.removeFirst()
+                            active.incrementAndGet()
+                            // thread() langsung jalan (start=true default); jangan start() lagi
+                            val t = thread(isDaemon = true, name = "kilat-torr") {
+                                try { worker(p) } finally { active.decrementAndGet() }
+                            }
+                            workers.add(t)
+                        }
+                    }
+                }
+                // semua peer habis tanpa selesai -> announce ulang
+                if (active.get() == 0 && pool.isEmpty() && !allDone()) {
+                    val fresh = try { refillPeers() } catch (e: Exception) {
+                        Log.w(TAG, "announce ulang gagal: ${e.message}")
+                        emptyList<Peer>()
+                    }
+                    if (fresh.isEmpty()) {
+                        emptyAnnounces++
+                        if (emptyAnnounces >= 8) {
+                            throw RuntimeException(
+                                "Tidak ada peer/seed yang merespons torrent ini (seed kosong atau tracker mati)"
+                            )
+                        }
+                        sleepCancel(3_000)
+                    } else {
+                        emptyAnnounces = 0
+                        synchronized(pool) { fresh.forEach { if (!pool.contains(it)) pool.addLast(it) } }
+                    }
+                } else {
+                    sleepCancel(300)
+                }
+            }
+            fatal.get()?.let { throw it }
+        } finally {
+            // tutup semua socket supaya pekerja segera keluar
+            sockets.forEach { runCatching { it.close() } }
+            workers.forEach { runCatching { it.join(3_000) } }
+            runCatching { raf.close() }
+        }
+    }
+
+    private fun parseBitfield(pl: ByteArray): BooleanArray {
+        val bf = BooleanArray(pl.size * 8)
+        for (i in pl.indices) {
+            val x = pl[i].toInt() and 0xFF
+            for (j in 0 until 8) if ((x and (1 shl (7 - j))) != 0) bf[i * 8 + j] = true
+        }
+        return bf
+    }
+
+    private fun intAt(b: ByteArray, off: Int): Int =
+        ((b[off].toInt() and 0xFF) shl 24) or ((b[off + 1].toInt() and 0xFF) shl 16) or
+            ((b[off + 2].toInt() and 0xFF) shl 8) or (b[off + 3].toInt() and 0xFF)
+}

@@ -58,6 +58,7 @@ class DownloadTask(
     var sha256: String? = null,     // hash file hasil (dihitung otomatis pasca-DONE)
     var repeatRule: String? = null, // "D HH:mm" harian / "W<d> HH:mm" mingguan (d ISO 1=Sen..7=Min)
     var nextRepeatAt: Long? = null, // epoch ms kejadian berulang berikutnya
+    var torrentDone: String? = null, // base64 bitmap piece torrent yang sudah selesai (resume)
     val chunks: MutableList<Chunk> = mutableListOf(),
     val addedAt: Long = System.currentTimeMillis()
 ) {
@@ -100,6 +101,7 @@ class DownloadTask(
         put("sha256", sha256 ?: JSONObject.NULL)
         put("repeatRule", repeatRule ?: JSONObject.NULL)
         put("nextRepeatAt", nextRepeatAt ?: JSONObject.NULL)
+        put("torrentDone", torrentDone ?: JSONObject.NULL)
         val arr = JSONArray(); chunks.forEach { arr.put(it.toJson()) }
         put("chunks", arr)
     }
@@ -125,7 +127,8 @@ class DownloadTask(
                 userAgent = if (o.isNull("userAgent")) null else o.optString("userAgent", null),
                 sha256 = if (o.isNull("sha256")) null else o.optString("sha256", null),
                 repeatRule = if (o.isNull("repeatRule")) null else o.optString("repeatRule", null),
-                nextRepeatAt = if (o.isNull("nextRepeatAt")) null else o.optLong("nextRepeatAt", 0L).takeIf { it > 0 }
+                nextRepeatAt = o.optLong("nextRepeatAt", 0L).takeIf { it > 0 },
+                torrentDone = if (o.isNull("torrentDone")) null else o.optString("torrentDone", null)
             )
             val carr = o.optJSONArray("chunks")
             if (carr != null) {

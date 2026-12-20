@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Seaghost Creative. Lihat berkas NOTICE untuk syarat tambahan (kredit & nama/logo).
+
+package com.kilatdown
+
+import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * Uji mesin torrent KilatDown — semua localhost, tanpa internet:
+ * tracker HTTP/UDP palsu + seeder BEP 3 palsu, unduhan end-to-end lewat Engine.
+ */
+class TorrentTest {
+
+    private fun tempDir(tag: String): File =
+        java.nio.file.Files.createTempDirectory("kd-torr-$tag").toFile()
+
+    // ---------- uji ----------
+
+    @Test fun bencodeDecodeDasar() {
+        val src = mapOf(
+            "num" to 42L,
+            "str" to "halo".toByteArray(),
+            "list" to listOf(1L, 2L, 3L),
+            "nested" to mapOf("a" to 7L, "b" to "x".toByteArray())
+        )
+        @Suppress("UNCHECKED_CAST")
+        val v = Bencode.decode(benc(src)) as Map<String, Any?>
+        assertEquals(42L, v["num"])
+        assertContentEquals("halo".toByteArray(), v["str"] as ByteArray)
+        assertEquals(listOf(1L, 2L, 3L), v["list"])
+        @Suppress("UNCHECKED_CAST")
+        val n = v["nested"] as Map<String, Any?>
+        assertEquals(7L, n["a"])
+        assertContentEquals("x".toByteArray(), n["b"] as ByteArray)
+        // bencode rusak -> IllegalArgumentException, bukan crash mentah
+        assertFailsWith<IllegalArgumentException> { Bencode.decode("d4:spame".toByteArray()) }
+    }
+
+    @Test fun parseTorrentSatuBerkas() {
+        val fx = fixture()
+        val torrent = assembleTorrent(fx, "http://127.0.0.1:1/announce")
+        val info = TorrentInfo.parse(torrent)
+        assertEquals("tes.bin", info.name)
+        assertEquals(300_000L, info.totalLength)
+        assertEquals(65_536, info.pieceLength)
+        assertEquals(5, info.nPieces) // 4 x 65536 + sisa 37856
+        assertEquals(37_856L, info.pieceLenAt(4))
+        assertTrue(info.singleFile)
+        assertEquals(listOf("http://127.0.0.1:1/announce"), info.announceUrls)
+        // infoHash = SHA-1 dict info apa adanya (lintas-cek encoder vs parser)
+        assertContentEquals(fx.infoHash, info.infoHash)
+        // hash piece benar
+        val md = MessageDigest.getInstance("SHA-1")
+        md.update(fx.content, 0, fx.pieceLength)
+        assertContentEquals(md.digest(), info.pieceHashes[0])
+    }
+
+    @Test fun multiFileDitolakDenganJujur() {
+        val fx = fixture(total = 1000, pieceLength = 512, name = "folder")
+        val infoMap = linkedMapOf<String, Any?>(
+            "name" to "folder",
+            "piece length" to 512L,
+            "pieces" to fx.infoMap["pieces"],
+            "files" to listOf(mapOf("length" to 1000L, "path" to listOf("a.bin")))
+        )
+        val torrent = benc(linkedMapOf("announce" to "http://127.0.0.1:1/announce", "info" to infoMap))
+        val parsed = TorrentInfo.parse(torrent)
+        assertFalse(parsed.singleFile)
+        assertEquals(1000L, parsed.totalLength)
+        // di level Engine: task ERROR dengan pesan jelas
+        val dir = tempDir("multi")
+        Kilat.platform = TestPlatform(dir)
+        val tf = File(dir, "multi.torrent").apply { writeBytes(torrent) }
+        val task = DownloadTask(url = tf.absolutePath, fileName = "")
+        val latch = CountDownLatch(1)
+        var err: String? = null
+        Engine.start(task, 1) { t ->
+            if (t.status == Status.ERROR) { err = t.error; latch.countDown() }
+        }
+        assertTrue(latch.await(15, TimeUnit.SECONDS), "task multi-file harus ERROR")
+        assertTrue(err!!.contains("multi-berkas"), "pesan: $err")
+    }
+
+    @Test fun magnetDitolakDenganPesanJujur() {
+        Kilat.platform = TestPlatform(tempDir("magnet"))
+        val task = DownloadTask(url = "magnet:?xt=urn:btih:" + "a".repeat(40), fileName = "")
+        val latch = CountDownLatch(1)
+        var err: String? = null
+        Engine.start(task, 1) { t ->
+            if (t.status == Status.ERROR) { err = t.error; latch.countDown() }
+        }
+        assertTrue(latch.await(15, TimeUnit.SECONDS), "task magnet harus ERROR")
+        assertTrue(err!!.contains("magnet"), "pesan: $err")
+    }
+
+    @Test fun trackerHttpMemberiPeerKompak() {
+        FakeTracker(listOf("127.0.0.1" to 6881, "10.0.0.5" to 9000)).use { tracker ->
+            val peers = Tracker.announceHttp(
+                "http://127.0.0.1:${tracker.port}/announce",
+                ByteArray(20), Tracker.newPeerId(), 0, 1000, "started"
+            )
+            assertEquals(2, peers.size)
+            assertEquals(Peer("127.0.0.1", 6881), peers[0])
+            assertEquals(Peer("10.0.0.5", 9000), peers[1])
+        }
+    }
+
+    @Test fun trackerHttpLewatGuardUntukLayarRumah() {
+        // Guard.check sebelum koneksi apa pun -> BlockedException tanpa jaringan
+        assertFailsWith<Guard.BlockedException> {
+            Tracker.announceHttp("http://layarrumah.stream/announce", ByteArray(20), Tracker.newPeerId(), 0, 0, "started")
+        }
+    }
+
+    @Test fun trackerUdpSesuaiBep15() {
+        val sock = DatagramSocket(0)
+        val serverPort = sock.localPort
+        val receivedInfoHash = AtomicReference<ByteArray?>()
+        val receivedMagic = AtomicReference<Long?>(null)
+        val server = thread(isDaemon = true) {
+            try {
+                val buf = ByteArray(256)
+                // connect
+                val p1 = DatagramPacket(buf, buf.size)
+                sock.receive(p1)
+                receivedMagic.set(ByteBuffer.wrap(p1.data, 0, 8).long)
+                val txn1 = ByteBuffer.wrap(p1.data, 12, 4).int
+                val resp1 = ByteBuffer.allocate(16).putInt(0).putInt(txn1).putLong(0x0102030405060708L).array()
+                sock.send(DatagramPacket(resp1, resp1.size, p1.address, p1.port))
+                // announce
+                val p2 = DatagramPacket(buf, buf.size)
+                sock.receive(p2)
+                receivedInfoHash.set(p2.data.copyOfRange(16, 36))
+                val txn2 = ByteBuffer.wrap(p2.data, 12, 4).int
+                val compact = byteArrayOf(127, 0, 0, 1, (6888 shr 8).toByte(), (6888 and 0xFF).toByte())
+                val resp2 = ByteBuffer.allocate(20 + compact.size)
+                    .putInt(1).putInt(txn2).putInt(60).putInt(0).putInt(1).put(compact).array()
+                sock.send(DatagramPacket(resp2, resp2.size, p2.address, p2.port))
+            } catch (_: Exception) {
+            }
+        }
+        val fx = fixture(total = 1000, pieceLength = 512)
+        val peers = Tracker.announceUdp(
+            "udp://127.0.0.1:$serverPort/announce", fx.infoHash, Tracker.newPeerId(), 0, 1000, 2
+        )
+        server.join(5000)
+        sock.close()
+        assertEquals(1, peers.size)
+        assertEquals(Peer("127.0.0.1", 6888), peers[0])
+        // magic BEP 15 + info_hash terkirim benar
+        assertEquals(0x41727101980L, receivedMagic.get())
+        assertContentEquals(fx.infoHash, receivedInfoHash.get())
+    }
+
+    @Test fun bitmapResumeRoundTrip() {
+        val done = BooleanArray(20).also { it[0] = true; it[7] = true; it[19] = true }
+        val enc = TorrentClient.encodeDone(done)
+        val raw = TorrentClient.decodeDone(enc, 20)
+        assertNotNull(raw)
+        val back = BooleanArray(20) { i -> (raw[i / 8].toInt() and (1 shl (i % 8))) != 0 }
+        assertContentEquals(done, back)
+        // rusak / panjang salah -> null (resume mulai bersih, bukan korup diam-diam)
+        assertEquals(null, TorrentClient.decodeDone("bukan-base64!!!", 20))
+        assertEquals(null, TorrentClient.decodeDone(enc, 40))
+    }
+
+    @Test fun unduhEndToEndLewatEngine() {
+        val dir = tempDir("e2e")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val fx = fixture()
+        val seeder = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash)
+        FakeTracker(listOf("127.0.0.1" to seeder.port)).use { tracker ->
+            val tf = File(dir, "tes.torrent").apply {
+                writeBytes(assembleTorrent(fx, "http://127.0.0.1:${tracker.port}/announce"))
+            }
+            val task = DownloadTask(url = tf.absolutePath, fileName = "")
+            val latch = CountDownLatch(1)
+            Engine.start(task, 4) { t ->
+                if (t.status == Status.DONE || t.status == Status.ERROR) latch.countDown()
+            }
+            assertTrue(latch.await(60, TimeUnit.SECONDS), "unduhan harus selesai; status=${task.status} err=${task.error}")
+            assertEquals(Status.DONE, task.status, task.error)
+            assertEquals("tes.bin", task.fileName)
+            assertEquals(300_000L, task.totalSize)
+            assertNotNull(task.savedPath)
+            assertContentEquals(fx.content, File(task.savedPath!!).readBytes())
+            assertNotNull(task.sha256)
+            // SEKUENSIAL ala unduhan biasa: piece diminta urut 0,0,..,1,1,.. (satu peer)
+            val order = seeder.requestOrder.toList()
+            for (i in 1 until order.size) assertTrue(order[i] >= order[i - 1], "urutan piece rusak di $i: $order")
+            assertEquals(listOf(0, 1, 2, 3, 4), order.distinct())
+        }
+        seeder.close()
+    }
+
+    @Test fun pieceRusakDiulangSampaiBenar() {
+        val dir = tempDir("corrupt")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val fx = fixture()
+        val seeder = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash, corruptFirstBlockOfPiece0 = true)
+        try {
+            val info = TorrentInfo.parse(assembleTorrent(fx, "http://127.0.0.1:1/announce"))
+            val part = File(dir, "part_corrupt.bin")
+            RandomAccessFile(part, "rw").use { it.setLength(info.totalLength) }
+            val done = BooleanArray(info.nPieces)
+            TorrentClient.download(
+                info, listOf(Peer("127.0.0.1", seeder.port)), part, done, 1,
+                AtomicBoolean(false), Engine.SpeedWindow(), Tracker.newPeerId(), AtomicLong(), { emptyList() }
+            )
+            assertTrue(done.all { it })
+            assertContentEquals(fx.content, part.readBytes())
+            // piece 0 pernah diminta ulang (retry hash)
+            assertTrue(seeder.requestOrder.count { it == 0 } > 4, "harus ada retry piece 0")
+        } finally {
+            seeder.close()
+        }
+    }
+
+    @Test fun resumeMelewatiPieceYangSudahSelesai() {
+        val dir = tempDir("resume")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val fx = fixture()
+        val seeder = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash)
+        try {
+            val info = TorrentInfo.parse(assembleTorrent(fx, "http://127.0.0.1:1/announce"))
+            val part = File(dir, "part_resume.bin")
+            // piece 0 "sudah diunduh" sebelumnya: isinya benar + bitmap say done
+            RandomAccessFile(part, "rw").use { raf ->
+                raf.setLength(info.totalLength)
+                raf.seek(0)
+                raf.write(fx.content, 0, info.pieceLenAt(0).toInt())
+            }
+            val done = BooleanArray(info.nPieces).also { it[0] = true }
+            TorrentClient.download(
+                info, listOf(Peer("127.0.0.1", seeder.port)), part, done, 1,
+                AtomicBoolean(false), Engine.SpeedWindow(), Tracker.newPeerId(),
+                AtomicLong(info.pieceLenAt(0)), { emptyList() }
+            )
+            assertTrue(done.all { it })
+            assertContentEquals(fx.content, part.readBytes())
+            // peer tidak pernah diminta piece 0
+            assertFalse(seeder.requestOrder.contains(0), "piece done tidak boleh diminta ulang")
+        } finally {
+            seeder.close()
+        }
+    }
+
+    @Test fun peerSebagianPunyaSemuaPieceTetapSelesai() {
+        val dir = tempDir("sebagian")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val fx = fixture()
+        // seeder A hanya punya piece 1 dan 2; seeder B punya semuanya
+        val seederA = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash, havePieces = { it == 1 || it == 2 })
+        val seederB = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash)
+        try {
+            val info = TorrentInfo.parse(assembleTorrent(fx, "http://127.0.0.1:1/announce"))
+            val part = File(dir, "part_sebagian.bin")
+            RandomAccessFile(part, "rw").use { it.setLength(info.totalLength) }
+            val done = BooleanArray(info.nPieces)
+            TorrentClient.download(
+                info,
+                listOf(Peer("127.0.0.1", seederA.port), Peer("127.0.0.1", seederB.port)),
+                part, done, 2,
+                AtomicBoolean(false), Engine.SpeedWindow(), Tracker.newPeerId(), AtomicLong(), { emptyList() }
+            )
+            assertTrue(done.all { it })
+            assertContentEquals(fx.content, part.readBytes())
+        } finally {
+            seederA.close(); seederB.close()
+        }
+    }
+}
+
+// ---------- platform uji ----------
+
+private class TestPlatform(dir: File) : Platform {
+    override val workDir: File = File(dir, "work").apply { mkdirs() }
+    private val downloadsDir = File(dir, "downloads").apply { mkdirs() }
+    private val prefsByName = HashMap<String, Prefs>()
+    override fun prefs(name: String): Prefs = prefsByName.getOrPut(name) {
+        object : Prefs {
+            private val s = HashMap<String, String>()
+            private val i = HashMap<String, Int>()
+            private val b = HashMap<String, Boolean>()
+            override fun getInt(key: String, def: Int) = i[key] ?: def
+            override fun putInt(key: String, value: Int) { i[key] = value }
+            override fun getBoolean(key: String, def: Boolean) = b[key] ?: def
+            override fun putBoolean(key: String, value: Boolean) { b[key] = value }
+            override fun getString(key: String, def: String?) = s[key] ?: def
+            override fun putString(key: String, value: String?) { if (value == null) s.remove(key) else s[key] = value }
+        }
+    }
+    override fun log(level: Char, msg: String, t: Throwable?) { /* diem */ }
+    override fun exists(displayName: String) = File(downloadsDir, displayName).exists()
+    override fun store(displayName: String, category: String, mime: String, source: File): String {
+        val target = File(downloadsDir, displayName)
+        source.copyTo(target, overwrite = true)
+        source.delete()
+        return target.absolutePath
+    }
+    override fun mux(video: File, audio: File, outDir: File, baseName: String) =
+        MuxResult(File(outDir, "$baseName.mp4"), "mp4")
+    override fun mimeOf(f: File, videoKind: Boolean) = null
+    override fun hasVideoAndAudio(f: File) = false
+    override fun onQueueChanged() {}
+}
+
+// ---------- bencode encoder (untuk membuat torrent uji) ----------
+
+private fun benc(v: Any?): ByteArray {
+    val o = ByteArrayOutputStream()
+    fun w(s: String) = o.write(s.toByteArray(Charsets.UTF_8))
+    fun enc(v: Any?) {
+        when (v) {
+            is Long -> w("i${v}e")
+            is Int -> w("i${v}e")
+            is ByteArray -> { w("${v.size}:"); o.write(v) }
+            is String -> { val b = v.toByteArray(Charsets.UTF_8); w("${b.size}:"); o.write(b) }
+            is List<*> -> { w("l"); v.forEach { enc(it) }; w("e") }
+            is Map<*, *> -> {
+                w("d")
+                @Suppress("UNCHECKED_CAST")
+                (v as Map<String, Any?>).entries.sortedBy { it.key }.forEach { e ->
+                    w("${e.key.length}:"); o.write(e.key.toByteArray(Charsets.UTF_8)); enc(e.value)
+                }
+                w("e")
+            }
+            else -> throw IllegalArgumentException("benc: $v")
+        }
+    }
+    enc(v)
+    return o.toByteArray()
+}
+
+private fun sha1(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-1").digest(b)
+
+/** Konten uji deterministik + torrent satu berkas + infoHash-nya. */
+private class Fixture(val content: ByteArray, val pieceLength: Int, val infoMap: Map<String, Any?>, val infoHash: ByteArray)
+
+private fun fixture(total: Int = 300_000, pieceLength: Int = 65_536, name: String = "tes.bin"): Fixture {
+    val content = ByteArray(total) { ((it.toLong() * 31 + 7) % 251).toByte() }
+    val pieces = ByteArrayOutputStream()
+    val md = MessageDigest.getInstance("SHA-1")
+    var off = 0
+    while (off < content.size) {
+        val end = minOf(off + pieceLength, content.size)
+        md.update(content, off, end - off)
+        pieces.write(md.digest())
+        md.reset()
+        off = end
+    }
+    val infoMap = linkedMapOf<String, Any?>(
+        "length" to content.size.toLong(),
+        "name" to name,
+        "piece length" to pieceLength.toLong(),
+        "pieces" to pieces.toByteArray()
+    )
+    val infoHash = sha1(benc(infoMap))
+    return Fixture(content, pieceLength, infoMap, infoHash)
+}
+
+private fun assembleTorrent(fx: Fixture, announce: String): ByteArray =
+    benc(linkedMapOf("announce" to announce, "info" to fx.infoMap))
+
+// ---------- tracker HTTP palsu ----------
+
+private class FakeTracker(val peers: List<Pair<String, Int>>) : AutoCloseable {
+    val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val port: Int get() = server.address.port
+    init {
+        server.createContext("/announce") { ex ->
+            val compact = ByteArrayOutputStream()
+            peers.forEach { (ip, p) ->
+                ip.split(".").forEach { compact.write(it.toInt()) }
+                compact.write((p shr 8) and 0xFF); compact.write(p and 0xFF)
+            }
+            val body = benc(mapOf("interval" to 60L, "peers" to compact.toByteArray()))
+            ex.responseHeaders.add("Content-Type", "text/plain")
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+    }
+    override fun close() = server.stop(0)
+}
+
+// ---------- seeder peer BEP 3 palsu ----------
+
+private class FakeSeeder(
+    private val content: ByteArray,
+    private val pieceLength: Int,
+    private val infoHash: ByteArray,
+    private val havePieces: (Int) -> Boolean = { true },
+    private val corruptFirstBlockOfPiece0: Boolean = false
+) : AutoCloseable {
+    val server = ServerSocket(0)
+    val port: Int get() = server.localPort
+    val requestOrder = java.util.Collections.synchronizedList(mutableListOf<Int>())
+
+    @Volatile private var stop = false
+    private val corrupted = AtomicBoolean(corruptFirstBlockOfPiece0)
+    private val acceptor = thread(isDaemon = true) {
+        while (!stop) {
+            val s = try { server.accept() } catch (e: Exception) { break }
+            thread(isDaemon = true) { handle(s) }
+        }
+    }
+
+    private fun handle(s: Socket) {
+        try {
+            s.tcpNoDelay = true
+            s.soTimeout = 30_000
+            val input = DataInputStream(s.getInputStream())
+            val output = DataOutputStream(s.getOutputStream())
+            // kirim handshake dulu (jangan baca dulu: deadlock seperti di klien)
+            output.write(19)
+            output.write("BitTorrent protocol".toByteArray(Charsets.ISO_8859_1))
+            output.write(ByteArray(8))
+            output.write(infoHash)
+            output.write(ByteArray(20))
+            output.flush()
+            // handshake klien: pstrlen + pstr + reserved + info_hash + peer_id
+            val psl = input.readUnsignedByte()
+            val hs = ByteArray(psl + 8 + 20 + 20)
+            input.readFully(hs)
+            if (!hs.copyOfRange(psl + 8, psl + 28).contentEquals(infoHash)) { s.close(); return }
+            // bitfield (MSB-first) lalu unchoke — urutan penting: bitfield dibaca sebelum claim
+            val nPieces = (content.size + pieceLength - 1) / pieceLength
+            val bf = ByteArray((nPieces + 7) / 8)
+            for (i in 0 until nPieces) {
+                if (havePieces(i)) bf[i / 8] = (bf[i / 8].toInt() or (1 shl (7 - (i % 8)))).toByte()
+            }
+            send(output, 5, bf)
+            send(output, 1, ByteArray(0))
+            while (!stop) {
+                val msg = readMsg(input) ?: continue // keep-alive
+                when (msg.first) {
+                    6 -> { // request: index, begin, length
+                        val idx = intAt(msg.second, 0)
+                        val begin = intAt(msg.second, 4)
+                        val len = intAt(msg.second, 8)
+                        requestOrder.add(idx)
+                        if (!havePieces(idx)) continue // peer jujur: tidak punya = tidak melayani
+                        val start = idx.toLong() * pieceLength + begin
+                        if (start >= content.size) continue
+                        val end = minOf(start + len, content.size.toLong()).toInt()
+                        val data = content.copyOfRange(start.toInt(), end)
+                        if (corruptFirstBlockOfPiece0 && idx == 0 && begin == 0 && corrupted.compareAndSet(true, false)) {
+                            data[0] = (data[0].toInt() xor 0xFF).toByte()
+                        }
+                        send(output, 7, piecePayload(idx, begin, data))
+                    }
+                    // 2 interested, 8 cancel, 20 extended: diabaikan
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            runCatching { s.close() }
+        }
+    }
+
+    private fun piecePayload(idx: Int, begin: Int, data: ByteArray): ByteArray {
+        val out = ByteArray(8 + data.size)
+        ByteBuffer.wrap(out).putInt(0, idx).putInt(4, begin)
+        System.arraycopy(data, 0, out, 8, data.size)
+        return out
+    }
+
+    override fun close() {
+        stop = true
+        runCatching { server.close() }
+        runCatching { acceptor.interrupt() }
+    }
+}
+
+private fun send(out: DataOutputStream, id: Int, payload: ByteArray) {
+    out.write(ByteBuffer.allocate(4).putInt(1 + payload.size).array())
+    out.write(id)
+    out.write(payload)
+    out.flush()
+}
+
+private fun readMsg(input: DataInputStream): Pair<Int, ByteArray>? {
+    val lenB = ByteArray(4)
+    input.readFully(lenB)
+    val len = ByteBuffer.wrap(lenB).int
+    if (len == 0) return null // keep-alive
+    val body = ByteArray(len)
+    input.readFully(body)
+    return (body[0].toInt() and 0xFF) to body.copyOfRange(1, body.size)
+}
+
+private fun intAt(b: ByteArray, off: Int): Int =
+    ((b[off].toInt() and 0xFF) shl 24) or ((b[off + 1].toInt() and 0xFF) shl 16) or
+        ((b[off + 2].toInt() and 0xFF) shl 8) or (b[off + 3].toInt() and 0xFF)

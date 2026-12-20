@@ -127,5 +127,31 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 - **Jembatan** `desktop/…/Jembatan.kt`: `com.sun.net.httpserver` di 127.0.0.1:47127–47131 (modul `jdk.httpserver` ditambahkan ke jpackage). Wajib Host loopback + Origin `chrome-extension://`/`moz-extension://` + POST JSON; nilai header dibuang CR/LF-nya, nama berkas dibersihkan dari folder/karakter terlarang; URL lewat `Aksi.tambah` → `Guard`. Menu ⋮ → *Integrasi browser…* (nyala/mati, langkah pasang, tombol Buka/Salin folder ekstensi). Ekstensi dibundel di app (`bundelEkstensi` → resource zip) dan diekstrak `Ekstensi.siapkan()` ke `<data>/ekstensi-browser` yang jalurnya tetap; isi diganti hanya bila versi app berubah, entri zip-slip ditolak. Notifikasi tray saat unduhan dari browser masuk.
 - **Uji** (sesi cloud, tanpa build Gradle penuh karena dl.google.com/jitpack tak terjangkau): `Jembatan.kt` + `Guard.kt` dikompilasi kotlinc 2.5.0 dengan stub `Aksi`; curl: ping dari ekstensi Chrome/Firefox 200; tanpa Origin / Origin situs web / Host rebinding 403; GET 405; text/plain 415; header CR/LF dinetralkan; `../../etc/pass?wd.zip` → `pass_wd.zip`; Layar Rumah ditolak Guard. Chromium 158 + ekstensi terpasang: tombol melayang muncul, klik → URL video + Referer + UA terkirim; unduhan `arsip.zip` diambil alih (unduhan browser dibatalkan & dihapus); app mati → unduhan tetap di browser. `web-ext lint`: 0 galat. GitHub Actions: build .msi/.deb/.tar.gz sukses; `uji-windows.yml` dengan artifact run (Windows Server di Actions): pasang .msi tanpa admin, unduhan + hash cocok, jembatan menjawab Origin ekstensi, tanpa Origin / Origin web 403, Layar Rumah ditolak lewat jembatan, unduhan kiriman ekstensi tersimpan — LULUS. **Belum**: uji manual di laptop (browser sungguhan) dan Firefox.
 
+## Torrent — prototipe mesin di `core/` (belum rilis, 20 Des 2026)
+
+Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu baris, jeda/lanjut, berhenti di 100% tanpa seeding).
+
+- **`Torrent.kt` (core, JVM murni — tanpa pustaka baru)**: decoder bencode + parser metainfo `.torrent` (satu berkas; multi-file ditolak dengan pesan jelas), info-hash SHA-1 dari dict `info` apa adanya, tracker HTTP (compact) **dan** UDP BEP 15 (magic `0x41727101980`, connect+announce), client peer BEP 3 (handshake, bitfield/have, request/piece, choke/unchoke, keep-alive), verifikasi SHA-1 per piece (gagal 3x = fatal, jujur), penulisan ke part file per offset piece.
+- **"Seperti MP4 biasa"**: piece diklaim berurutan dari depan (0,1,2,…) — satu peer memegang satu piece; Berkas terisi maju, progress bar/speed/ETA pakai mekanisme task yang sama (`transientDone` + ticker 1 dtk), limiter kecepatan global berlaku, jeda/batal = `Engine.stop` biasa.
+- **Resume nyata**: bitmap piece di-persist (`DownloadTask.torrentDone`, base64, JSON task) setiap piece selesai + saat jeda/batal; part file dengan ukuran cocok dipertahankan → lanjut, bukan mulai ulang. Proses mati saat mengunduh pun bisa resume.
+- **Watchdog**: tidak ada byte masuk 10 menit → ERROR jujur (swarm mati), bukan macet diam-diam. Peer habis → announce ulang (maks 8x kosong → ERROR).
+- **Guard tetap dijaga**: URL `.torrent` http(s) dan announce tracker HTTP lewat `Guard.check`/`openHttp`; koneksi peer TCP mentah ke IP:port bukan URL (dicatat di kode). Magnet ditolak jujur ("belum didukung — gunakan berkas .torrent") — BEP 9/DHT rencana lanjutan.
+- **Matriks uji core (semua localhost, tanpa internet; 15/15 LULUS, `gradle -PhanyaDesktop :core:test`)**:
+  | Uji | Hasil |
+  |---|---|
+  | Bencode decode (int/string/list/dict/nested + rusak) | ✔ |
+  | Parse torrent satu berkas: nama/ukuran/piece length/jumlah piece/info-hash/piece-terakhir | ✔ |
+  | Tracker HTTP compact → daftar peer | ✔ |
+  | Tracker UDP BEP 15: magic, connect, announce, info-hash terkirim | ✔ |
+  | Guard menolak tracker Layar Rumah | ✔ |
+  | Magnet & multi-file → ERROR pesan jujur | ✔ |
+  | End-to-end lewat `Engine.start` (tracker+seeder palsu): DONE, hash file identik, **urutan piece sekuensial** | ✔ |
+  | Piece rusak (klien) → diminta ulang → benar | ✔ |
+  | Resume: piece done tidak diminta ulang, hasil utuh | ✔ |
+  | Peer sebagian punya: semua piece tetap selesai | ✔ |
+  | Bitmap resume round-trip + rusak → null | ✔ |
+- **Jebakan yang ketemu saat uji** (terdokumentasi biar tidak terulang): (1) handshake two-way harus *kirim dulu baru baca* — dua-duanya baca dulu = deadlock sampai soTimeout; (2) `kotlin.concurrent.thread{}` sudah langsung jalan, jangan `.start()` lagi; (3) `java.net.URL` tidak mengenal `udp://` — urai manual; (4) scanner bencode wajib maju (`pos++`) kalau tidak = infinite loop/OOM; (5) retry piece harus reset tracking per-blok, bukan hitung byte (duplikat bikin hash "lolos" prematur).
+- **Belum (rilis berikutnya)**: UI pilih berkas `.torrent` (Android: SAF → salin ke app; desktop: file chooser + drag), magnet/BEP 9, DHT, PEX, multi-file, enkripsi/utp, seeding opsional. Uji nyata torrent publik (butuh jaringan + izin) belum dilakukan.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.
