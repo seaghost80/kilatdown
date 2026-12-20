@@ -65,8 +65,12 @@ object Repo {
         }
         // salinan berkas .torrent (workDir/torrents) ikut dihapus bersama task-nya
         if (t != null) {
-            val pref = Kilat.platform.workDir.absolutePath + "/torrents/"
-            if (t.url.startsWith(pref)) runCatching { java.io.File(t.url).delete() }
+            // bandingkan folder induk, bukan awalan "/torrents/": Windows memakai '\' (uji CI Windows 21 Des)
+            runCatching {
+                val dirT = java.io.File(Kilat.platform.workDir, "torrents").canonicalFile
+                val f = java.io.File(t.url)
+                if (f.isAbsolute && f.canonicalFile.parentFile == dirT) f.delete()
+            }
         }
         persist(force = true)
     }
