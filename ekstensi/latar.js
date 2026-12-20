@@ -225,11 +225,12 @@ chrome.runtime.onMessage.addListener((msg, sender, balas) => {
         // Halaman bingkai (embed) dulu, lalu halaman utama tab
         const list = await kandidat(tabId, urlYouTube(msg.halaman) ? msg.halaman : (halamanAtas || msg.halaman), msg.src);
         if (list.length === 0) return balas({ ok: false, pesan: "Video belum terdeteksi. Putar videonya sebentar, lalu klik lagi." });
-        if (list.length === 1) return balas(await kirimKandidat(list[0], halamanAtas || msg.halaman));
+        if (list.length === 1) return balas(await kirimKandidat(list[0], halamanAtas || msg.halaman, sender.tab && sender.tab.title));
         return balas({ pilihan: list });
       }
       case "kirimPilihan":
-        return balas(await kirimKandidat({ url: msg.url, youtube: !!urlYouTube(msg.url) }, halamanAtas || msg.halaman));
+        return balas(await kirimKandidat({ url: msg.url, youtube: !!urlYouTube(msg.url) }, halamanAtas || msg.halaman,
+          sender.tab && sender.tab.title));
       case "status":
         return balas({ app: await ping() });
       default:
@@ -239,10 +240,23 @@ chrome.runtime.onMessage.addListener((msg, sender, balas) => {
   return true; // jawaban async
 });
 
-async function kirimKandidat(k, halaman) {
-  // YouTube: KilatDown mengekstrak sendiri, tanpa cookie/referer browser
+async function kirimKandidat(k, halaman, judul) {
+  // YouTube: KilatDown mengekstrak sendiri (judul juga diambil sendiri), tanpa cookie/referer browser
   if (k.youtube) return kirim([k.url], { denganCookie: false });
-  return kirim([k.url], { referer: halaman || "" });
+  return kirim([k.url], { referer: halaman || "", nama: namaVideo(judul, k.url) });
+}
+
+/**
+ * Nama berkas video dari judul tab, seperti IDM ("Judul Film.mp4"), bukan nama acak dari URL ("index.m3u8").
+ * HLS dikirim tanpa ekstensi: KilatDown menambahkan .ts / .mp4 sesuai isi stream.
+ */
+function namaVideo(judul, url) {
+  const j = (judul || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
+  if (!j || /^https?:/i.test(j)) return "";
+  let ext = "";
+  try { ext = (new URL(url).pathname.match(/\.(mp4|webm|mkv|m4v|mov|flv|mp3|m4a|ogg|opus|wav|flac)$/i) || [, ""])[1]; } catch (e) {}
+  if (POLA_HLS.test(url)) return j;
+  return ext ? `${j}.${ext.toLowerCase()}` : "";
 }
 
 // ---------- menu klik kanan ----------
@@ -267,6 +281,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     const list = tab ? await kandidat(tab.id, info.pageUrl || "", "") : [];
     if (!list.length) return kabari("KilatDown", "Video belum terdeteksi. Putar videonya sebentar, lalu coba lagi.");
     url = list[0].url;
+    opsi.nama = namaVideo(tab && tab.title, url);
+  } else if (info.mediaType === "video" || info.mediaType === "audio") {
+    opsi.nama = namaVideo(tab && tab.title, url); // klik kanan pada video/audio: nama dari judul halaman
   }
   const h = await kirim([url], opsi);
   kabari(h.ok ? "Ditambahkan ke KilatDown" : "KilatDown", h.ok ? url : h.pesan);

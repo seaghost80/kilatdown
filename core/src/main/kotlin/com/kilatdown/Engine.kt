@@ -318,7 +318,7 @@ object Engine {
                     "Video ini tidak menyajikan stream yang bisa diunduh (DRM/video privat)"
                 )
             }
-        } else if (looksLikeHls(task.url)) {
+        } else if (looksLikeHls(task.url, task)) {
             runHlsTask(task, maxConn, job, onChange, task.quality?.toIntOrNull())
             return
         }
@@ -843,6 +843,14 @@ object Engine {
             connectTimeout = CONNECT_TIMEOUT
             readTimeout = READ_TIMEOUT
             setRequestProperty("User-Agent", task?.userAgent?.takeIf { it.isNotBlank() } ?: USER_AGENT)
+            // Header task (Referer/Cookie kiriman browser) ikut ke playlist & segmen HLS: banyak situs video menolak
+            // permintaan tanpa Referer. Cookie hanya ke host yang sama dengan URL task (jangan bocor ke CDN lain).
+            if (task != null) {
+                val samaHost = runCatching { URL(task.url).host.equals(URL(urlStr).host, true) }.getOrDefault(false)
+                parseHeaders(task.headers).forEach { (k, v) ->
+                    if (samaHost || !k.equals("Cookie", true)) setRequestProperty(k, v)
+                }
+            }
             if (urlStr.contains("youtube.com")) {
                 // lewati halaman consent UE agar playerResponse langsung terkirim
                 setRequestProperty("Cookie", "CONSENT=YES+1; SOCS=CAI")
@@ -868,10 +876,10 @@ object Engine {
         }
     }
 
-    private fun looksLikeHls(url: String): Boolean {
+    private fun looksLikeHls(url: String, task: DownloadTask? = null): Boolean {
         if (url.substringBefore('?').endsWith(".m3u8", true)) return true
         return try {
-            val c = openHttp(url)
+            val c = openHttp(url, task)
             c.requestMethod = "HEAD"
             val ct = c.contentType ?: ""
             c.responseCode in 200..299 &&
@@ -968,7 +976,7 @@ object Engine {
                         if (job.cancel.get()) break
                         val k = headIdx[j]
                         try {
-                            val c = openHttp(items[k].url)
+                            val c = openHttp(items[k].url, task)
                             lens[k] = c.contentLengthLong
                             runCatching { c.disconnect() }
                         } catch (e: Exception) { lens[k] = -1 }
@@ -1006,7 +1014,7 @@ object Engine {
                         while (attempt < 3 && !job.cancel.get()) {
                             attempt++
                             try {
-                                val c = openHttp(items[k].url)
+                                val c = openHttp(items[k].url, task)
                                 items[k].range?.let { c.setRequestProperty("Range", it) }
                                 if (c.responseCode !in 200..299) throw RuntimeException("HTTP ${c.responseCode} segmen $k")
                                 c.inputStream.use { input ->
@@ -1067,7 +1075,10 @@ object Engine {
         val base = mediaUrl.substringBefore('?').substringAfterLast('/').substringBefore('.')
         val ext = if (hadMap) ".mp4" else ".ts"
         if (task.fileName.isBlank()) task.fileName = (base.ifBlank { "hls_video" } + ext)
-        else if (task.fileName.substringAfterLast('.', "").isBlank()) task.fileName += ext
+        // Nama dari judul halaman (ekstensi browser) bisa mengandung titik ("Episode 5. Akhir"): tambah ekstensi
+        // kecuali sudah berakhiran ekstensi video.
+        else if (task.fileName.substringAfterLast('.', "").lowercase() !in setOf("ts", "mp4", "m4v", "mkv"))
+            task.fileName += ext
         val saved = saveToDownloads(task, part)
         task.savedPath = saved
         task.status = Status.DONE

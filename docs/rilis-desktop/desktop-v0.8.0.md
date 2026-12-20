@@ -1,7 +1,8 @@
 Integrasi browser untuk KilatDown Windows & Linux.
 
 - **Ekstensi browser** (Chrome, Edge, Brave, Firefox): unduhan dari browser otomatis diambil alih KilatDown, menu klik kanan "Download dengan KilatDown", dan tombol **"Download video"** yang melayang di atas video (YouTube dan stream HLS)
-- Cookie dan Referer dari browser ikut terbawa, jadi tautan yang butuh login tetap bisa diunduh
+- Cookie dan Referer dari browser ikut terbawa, jadi tautan yang butuh login dan video HLS yang dijaga Referer tetap bisa diunduh
+- Video yang diambil dari halaman diberi nama sesuai judul halaman, bukan nama acak seperti `index.m3u8`
 - Menu ⋮ → *Integrasi browser…* untuk menyalakan/mematikan. Aplikasi hanya menerima kiriman dari ekstensi di komputer yang sama (127.0.0.1)
 
 Ekstensi sudah ada di dalam aplikasi: menu ⋮ → *Integrasi browser…* → *Buka folder*, lalu pasang lewat *Load unpacked* di `chrome://extensions` (langkah lengkap di dialog itu dan di `ekstensi/README.md`).
