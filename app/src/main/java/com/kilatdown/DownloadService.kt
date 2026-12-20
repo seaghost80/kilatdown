@@ -27,7 +27,7 @@ class DownloadService : Service() {
             // Jangan mulai service sama sekali kalau tidak ada yang dikerjakan —
             // startForegroundService()WAJIB diikuti startForeground() dalam 5 detik,
             // kalau tidak sistem membunuh proses (ForegroundServiceDidNotStartInTime).
-            Repo.ensureLoaded(context)
+            Repo.ensureLoaded()
             val snap = synchronized(Repo) { Repo.tasks.toList() }
             val hasWork = snap.any { it.status == Status.RUNNING || it.status == Status.QUEUED ||
                 (it.status == Status.PAUSED && !it.userPaused) }
@@ -65,7 +65,7 @@ class DownloadService : Service() {
         val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
         wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "KilatDown:dl")
             .apply { setReferenceCounted(false); acquire(12L * 60 * 60 * 1000) } // max 12h safety
-        Repo.sweepOrphanParts(this)
+        Repo.sweepOrphanParts()
     }
 
     private val TAG = "KilatDown"
@@ -82,12 +82,12 @@ class DownloadService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        Repo.ensureLoaded(this)
+        Repo.ensureLoaded()
         checkRepeats() // bangunkan/evaluasi aturan berulang sebelum keputusan lanjut/berhenti
         when (intent?.action) {
             ACTION_PAUSE_ALL -> {
                 Engine.pauseAllRunning(pausedByUser = true)
-                Repo.touch(this, force = true)
+                Repo.touch(force = true)
             }
             ACTION_RESUME_ALL -> {
                 synchronized(Repo) {
@@ -97,7 +97,7 @@ class DownloadService : Service() {
                         it.error = null
                     }
                 }
-                Repo.touch(this, force = true)
+                Repo.touch(force = true)
             }
         }
         // Keputusan foreground: hanya jika memang ada unduhan aktif/Queued sekarang;
@@ -134,7 +134,7 @@ class DownloadService : Service() {
                 (it.scheduleAt == null || it.scheduleAt!! <= now)
         }.forEach { t ->
             if (!Engine.isActive(t.id)) {
-                Engine.start(this, t, Repo.getMaxConn(this)) { onEngineChange(it) }
+                Engine.start(t, Repo.getMaxConn()) { onEngineChange(it) }
             }
         }
         armWake()
@@ -150,57 +150,27 @@ class DownloadService : Service() {
             Repo.tasks.forEach { t ->
                 val rule = t.repeatRule ?: return@forEach
                 if (t.status == Status.DONE && t.nextRepeatAt == null) {
-                    t.nextRepeatAt = computeNext(rule, now)
+                    t.nextRepeatAt = Jadwal.computeNext(rule, now)
                     touched = true
                 } else if (t.nextRepeatAt != null && t.nextRepeatAt!! <= now) {
                     newChildren.add(DownloadTask(
                         url = t.url, fileName = "", quality = t.quality,
                         headers = t.headers, userAgent = t.userAgent, repeatRule = rule
                     ))
-                    t.nextRepeatAt = computeNext(rule, now)
+                    t.nextRepeatAt = Jadwal.computeNext(rule, now)
                     touched = true; spawned = true
                 }
             }
             if (newChildren.isNotEmpty()) Repo.tasks.addAll(0, newChildren)
         }
         if (touched) {
-            Repo.touch(this, force = true)
+            Repo.touch(force = true)
             synchronized(Repo) { Repo.tasks.toList() }
                 .filter { it.repeatRule != null && it.nextRepeatAt != null }
                 .forEach { armRepeatAlarm(it) }
         }
         if (spawned) kickPending()
     }
-
-    /** Kejadian berikutnya > from untuk aturan "D HH:mm" atau "W<d> HH:mm" (d ISO 1=Sen..7=Min). */
-    private fun computeNext(rule: String, from: Long): Long? {
-        val m = Regex("^([DW])\\s*(\\d)?\\s+(\\d{1,2}):(\\d{2})$").find(rule.trim()) ?: return null
-        val kind = m.groupValues[1]
-        val dow = m.groupValues[2].toIntOrNull() ?: 0
-        val hh = m.groupValues[3].toIntOrNull() ?: 0
-        val mm = m.groupValues[4].toIntOrNull() ?: 0
-        val cal = java.util.Calendar.getInstance().apply {
-            timeInMillis = from
-            set(java.util.Calendar.HOUR_OF_DAY, hh)
-            set(java.util.Calendar.MINUTE, mm)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        if (kind == "W") {
-            val target = dow
-            var guard = 0
-            while (cal.get(java.util.Calendar.DAY_OF_WEEK) != isoToCalDow(target) || cal.timeInMillis <= from) {
-                cal.add(java.util.Calendar.DAY_OF_YEAR, 1); guard++
-                if (guard > 8) break
-            }
-        } else {
-            if (cal.timeInMillis <= from) cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
-        }
-        return cal.timeInMillis
-    }
-
-    private fun isoToCalDow(iso: Int): Int =
-        java.util.Calendar.SUNDAY + ((iso - 1) % 7) // ISO 1=Sen .. 7=Min -> kalender Sen..Min
 
     private fun armRepeatAlarm(t: DownloadTask) {
         val next = t.nextRepeatAt ?: return
@@ -238,7 +208,7 @@ class DownloadService : Service() {
     }
 
     private fun onEngineChange(task: DownloadTask) {
-        Repo.touch(this, force = task.status != Status.RUNNING)
+        Repo.touch(force = task.status != Status.RUNNING)
         updateNotification()
         // Hentikan service kalau tidak ada lagi yang aktif maupun terjadwal di depan
         val now = System.currentTimeMillis()

@@ -39,6 +39,13 @@ export JAVA_HOME=~/tools/jdk-17.0.21.1+2
 - Build release ditandatangani otomatis dengan keystore Seaghost; sandinya dibaca dari berkas di luar repo (`~/kunci/kilatdown.keystore.txt`). **Keystore dan sandinya tidak boleh di-commit atau disalin ke mana pun.** Kunci yang sama akan dipakai untuk versi Google Play.
 - Rilis memakai R8. Kalau menambah pustaka yang memakai refleksi, tambahkan aturan keep di `app/proguard-rules.pro` lalu uji fitur itu di build release, bukan hanya debug.
 
+## Versi desktop (Windows & Linux)
+
+- Modul: `core/` (mesin, JVM murni: tanpa `android.*`), `app/` (Android), `desktop/` (Compose Multiplatform). Kode di `core` hanya boleh bicara ke OS lewat `Platform` (`Kilat.platform`). `Guard` ada di `core`, jadi berlaku untuk keduanya.
+- Jalankan/bangun tanpa Android SDK: `gradle -PhanyaDesktop :desktop:run` / `:desktop:packageDeb`. Uji core: `gradle -PhanyaDesktop :core:test`.
+- Versi desktop di `desktop/build.gradle.kts` (`versiDesktop`), terpisah dari versionName Android. `upgradeUuid` Windows **jangan diganti** (dipakai untuk memperbarui versi lama).
+- Rilis desktop: tulis `docs/rilis-desktop/desktop-vX.Y.Z.md`, commit, lalu (dengan izin pemilik) dorong tag `desktop-vX.Y.Z`; GitHub Actions membangun .msi/.zip/.deb/.tar.gz dan melampirkannya. Tag `vX.Y.Z` tanpa awalan tetap milik Android (pemeriksa pembaruan Android mencari aset .apk, desktop mencari tag `desktop-v`).
+
 ## Langkah rilis
 
 1. Naikkan `versionCode` dan `versionName` di `app/build.gradle.kts`.

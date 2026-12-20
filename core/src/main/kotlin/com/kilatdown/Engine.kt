@@ -3,13 +3,6 @@
 
 package com.kilatdown
 
-import android.content.ContentValues
-import android.content.Context
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import android.util.Log
-import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
@@ -33,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference
  * - Resume tervalidasi ETag/Last-Modified; verifikasi ukuran akhir wajib.
  */
 object Engine {
-    @Volatile var appCtx: android.content.Context? = null
+    private val P get() = Kilat.platform
 
     private const val TAG = "KilatDown"
     const val DEFAULT_CONNECTIONS = 8
@@ -66,22 +59,27 @@ object Engine {
         Thread(r, "kilat-dl").apply { priority = Thread.MAX_PRIORITY }
     }
 
-    /** Limiter bandwidth global; kbps <= 0 berarti tanpa batas. */
+    /**
+     * Limiter bandwidth global; kbps <= 0 berarti tanpa batas.
+     * Ember token berbasis jadwal: tiap potongan memesan jatah waktunya sendiri, sehingga
+     * jumlah koneksi berapa pun tetap rata-rata di batas. (Versi lama mereset jendela tiap
+     * detik dan membatasi tidur 400 ms, sehingga 8 koneksi bisa ~3,5x melewati batas.)
+     */
     object Limiter {
         @Volatile var kbps: Int = 0
-        private var windowStart = System.currentTimeMillis()
-        private var used = 0L
+            set(v) { if (v != field) synchronized(this) { next = 0L }; field = v }
+        private var next = 0L // waktu (ms) saat byte berikutnya boleh lewat
+        private const val BURST_MS = 250L
         fun acquire(bytes: Long) {
             val cap = kbps * 1024L
             if (cap <= 0) return
-            val sleepMs = synchronized(this) {
+            val waitMs = synchronized(this) {
                 val now = System.currentTimeMillis()
-                if (now - windowStart >= 1000) { windowStart = now; used = 0 }
-                used += bytes
-                val over = used - cap
-                if (over > 0) (over * 1000L / cap).coerceIn(1, 400).toLong() else 0L
+                val start = maxOf(next, now - BURST_MS) // izinkan semburan kecil, tak menumpuk kredit
+                next = start + bytes * 1000L / cap
+                next - now
             }
-            if (sleepMs > 0) try { Thread.sleep(sleepMs) } catch (_: InterruptedException) {}
+            if (waitMs > 0) try { Thread.sleep(waitMs) } catch (_: InterruptedException) {}
         }
     }
 
@@ -146,7 +144,7 @@ object Engine {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                SslV4.applyIfEnabled(this, Engine.appCtx?.let { Repo.isIpv4Only(it) } == true)
+                SslV4.applyIfEnabled(this, Repo.isIpv4Only())
                 task?.let { t -> applyConnHeaders(this, t) }
                 requestMethod = "GET"
                 instanceFollowRedirects = true
@@ -198,18 +196,18 @@ object Engine {
     }
 
     /** Start (or resume) a task on the thread pool. Returns immediately. */
-    fun start(context: Context, task: DownloadTask, maxConnections: Int, onChanged: (DownloadTask) -> Unit) {
+    fun start(task: DownloadTask, maxConnections: Int, onChanged: (DownloadTask) -> Unit) {
         if (activeJobs.containsKey(task.id)) return
         val job = Job(AtomicBoolean(false), AtomicBoolean(false))
         activeJobs[task.id] = job
-        Limiter.kbps = Repo.getSpeedLimitKbps(context)
+        Limiter.kbps = Repo.getSpeedLimitKbps()
         task.status = Status.RUNNING
         task.error = null
         onChanged(task)
 
         pool.execute {
             try {
-                runTask(context, task, maxConnections.coerceIn(1, 16), job, onChanged)
+                runTask(task, maxConnections.coerceIn(1, 16), job, onChanged)
             } catch (e: Exception) {
                 // Ke catch hanya lewat jalur gagal/validasi -> selalu ERROR dengan pesan
                 task.status = Status.ERROR
@@ -242,7 +240,6 @@ object Engine {
     }
 
     private fun runTask(
-        context: Context,
         task: DownloadTask,
         maxConn: Int,
         job: Job,
@@ -258,7 +255,7 @@ object Engine {
                 if (items.isEmpty()) throw RuntimeException("Playlist kosong atau tidak terbaca")
                 items.forEach { (t, u) ->
                     val nm = t.take(120).replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_")
-                    Repo.add(context, DownloadTask(
+                    Repo.add(DownloadTask(
                         url = u, fileName = nm.ifBlank { "item" },
                         quality = task.quality, headers = task.headers, userAgent = task.userAgent
                     ))
@@ -266,7 +263,7 @@ object Engine {
                 task.status = Status.DONE
                 task.error = "Rip playlist: ${items.size} task masuk antrian"
                 onChange(task)
-                DownloadService.start(context)
+                P.onQueueChanged()
                 return
             }
             val q = task.quality
@@ -288,12 +285,12 @@ object Engine {
             if (doAudio) {
                 val aUrl = pkg.audioUrl ?: throw RuntimeException("Audio tidak tersedia untuk video ini")
                 task.url = aUrl
-                val f = downloadSub(context, aUrl, maxConn, job, task, onChange, "yta")
-                val famWebm = Mux.mimeOf(f, false)?.let { it.startsWith("audio/webm") || it.contains("opus") || it.contains("vorbis") }
+                val f = downloadSub(aUrl, maxConn, job, task, onChange, "yta")
+                val famWebm = P.mimeOf(f, false)?.let { it.startsWith("audio/webm") || it.contains("opus") || it.contains("vorbis") }
                 val base = (safeName ?: "audio") + tag
                 task.fileName = base + if (famWebm == true) ".webm" else ".m4a"
                 task.totalSize = f.length()
-                task.savedPath = saveNamed(context, task.fileName, f, task)
+                task.savedPath = saveNamed(task.fileName, f, task)
                 task.status = Status.DONE
                 task.speedBps = 0.0
                 onChange(task)
@@ -310,11 +307,11 @@ object Engine {
                     task.url = pkg.hlsUrl
                     if (!safeName.isNullOrBlank()) task.fileName = safeName + tag
                     onChange(task)
-                    runHlsTask(context, task, maxConn, job, onChange, qNum)
+                    runHlsTask(task, maxConn, job, onChange, qNum)
                     return
                 }
                 pkg.videoUrl != null && pkg.audioUrl != null -> {
-                    runYtMerge(context, task, pkg, safeName + tag, maxConn, job, onChange)
+                    runYtMerge(task, pkg, safeName + tag, maxConn, job, onChange)
                     return
                 }
                 else -> throw RuntimeException(
@@ -322,7 +319,7 @@ object Engine {
                 )
             }
         } else if (looksLikeHls(task.url)) {
-            runHlsTask(context, task, maxConn, job, onChange, task.quality?.toIntOrNull())
+            runHlsTask(task, maxConn, job, onChange, task.quality?.toIntOrNull())
             return
         }
 
@@ -352,12 +349,12 @@ object Engine {
                     task.chunks.add(Chunk(0, UNKNOWN_CHUNK_END))
                 }
                 task.etag = p.etag; task.lastModified = p.lastModified
-                task.partFile(context).delete(); task.partFile(context).createNewFile()
+                task.partFile().delete(); task.partFile().createNewFile()
             }
         }
 
         // 2. Normalisasi part file ke totalSizeknown (truncate sisa basi / extend).
-        val part = task.partFile(context)
+        val part = task.partFile()
         if (task.totalSize > 0 && task.downloadedBytes > 0 && part.length() != task.totalSize) {
             synchronized(task.chunks) { task.chunks.forEach { it.done = 0 } }
         }
@@ -401,7 +398,7 @@ object Engine {
                 var lastChange = System.currentTimeMillis()
                 while (!job.cancel.get()) {
                     task.speedBps = speed.rate()
-                    Limiter.kbps = Repo.getSpeedLimitKbps(context) // perubahan setting berlaku live
+                    Limiter.kbps = Repo.getSpeedLimitKbps() // perubahan setting berlaku live
                     val now = System.currentTimeMillis()
                     val cur = task.downloadedBytes
                     if (cur != lastBytes) {
@@ -442,7 +439,7 @@ object Engine {
             onChange(task)
             return
         }
-        val saved = saveToDownloads(context, task, part)
+        val saved = saveToDownloads(task, part)
         task.savedPath = saved
         task.status = Status.DONE
         task.speedBps = 0.0
@@ -535,7 +532,7 @@ object Engine {
                     val pos = chunk.start + chunk.done
                     raf.seek(pos)
                     conn = (URL(task.url).openConnection() as HttpURLConnection).apply {
-                        SslV4.applyIfEnabled(this, Engine.appCtx?.let { Repo.isIpv4Only(it) } == true)
+                        SslV4.applyIfEnabled(this, Repo.isIpv4Only())
                         applyConnHeaders(this, task)
                         instanceFollowRedirects = true
                         connectTimeout = CONNECT_TIMEOUT
@@ -610,40 +607,17 @@ object Engine {
     }
 
     /** Simpan satu file bernama ke folder kategori Downloads; return uri/path tersimpan. */
-    fun saveNamed(context: Context, displayName: String, source: File, task: DownloadTask? = null): String {
-        val target = buildDisplayNamePub(context, displayName)
-        return if (Build.VERSION.SDK_INT >= 29) {
-            val cat = categoryFor(target)
-            val relative = "${Environment.DIRECTORY_DOWNLOADS}/KilatDown/$cat"
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, target)
-                put(MediaStore.MediaColumns.MIME_TYPE, guessMime(target))
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
-            }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw RuntimeException("Gagal membuat entri MediaStore")
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                source.inputStream().use { it.copyTo(out, 128 * 1024) }
-            } ?: throw RuntimeException("Gagal menulis file")
-            task?.let { it.sha256 = computeSha(source) ?: it.sha256 }
-            source.delete()
-            uri.toString()
-        } else {
-            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val sub = File(dir, "KilatDown/${categoryFor(target)}")
-            sub.mkdirs()
-            val dest = File(sub, target)
-            if (!source.renameTo(dest)) {
-                source.copyTo(dest, overwrite = true)
-                source.delete()
-            }
-            task?.let { it.sha256 = computeSha(dest) ?: it.sha256 }
-            dest.absolutePath
+    fun saveNamed(displayName: String, source: File, task: DownloadTask? = null): String {
+        val target = buildDisplayNamePub(displayName)
+        task?.let {
+            it.sha256 = computeSha(source) ?: it.sha256
+            if (it.fileName == displayName) it.fileName = target // tampilkan nama sebenarnya, mis. "x (1).zip"
         }
+        return P.store(target, categoryFor(target), guessMime(target), source)
     }
 
     /** Pindahkan part file ke Downloads publik + folder kategori otomatis. */
-    private fun saveToDownloads(context: Context, task: DownloadTask, part: File): String {
+    private fun saveToDownloads(task: DownloadTask, part: File): String {
         // Bila nama tanpa ekstensi (atau blank), tebak dari byte awal konten agar dikenali
         // sistem file/galeri sebagai video/audio yang sebenarnya
         var name = task.fileName
@@ -652,7 +626,7 @@ object Engine {
             name = if (name.isBlank()) "download_${System.currentTimeMillis()}$sn" else name + sn
             task.fileName = name
         }
-        return saveNamed(context, name, part, task)
+        return saveNamed(name, part, task)
     }
 
     /** Ekstensi dari sniffing konten: ISO-BMFF (ftyp) -> mp4, EBML (Matroska/WebM) -> webm, MPEG-TS -> ts. */
@@ -670,14 +644,9 @@ object Engine {
         } catch (_: Exception) { null }
     }
 
-    private fun buildDisplayNamePub(context: Context, name: String): String {
+    private fun buildDisplayNamePub(name: String): String {
         val base = name.ifBlank { "download_${System.currentTimeMillis()}" }
-        fun exists(n: String): Boolean =
-            if (Build.VERSION.SDK_INT >= 29) mediaStoreExists(context, n)
-            else {
-                val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                File(d, n).exists()
-            }
+        fun exists(n: String): Boolean = P.exists(n)
         if (!exists(base)) return base
         val dot = base.lastIndexOf('.')
         var i = 1
@@ -688,19 +657,9 @@ object Engine {
         }
     }
 
-    private fun mediaStoreExists(context: Context, name: String): Boolean {
-        context.contentResolver.query(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.MediaColumns._ID),
-            "${MediaStore.MediaColumns.DISPLAY_NAME}=?",
-            arrayOf(name), null
-        )?.use { return it.count > 0 }
-        return false
-    }
-
     /** Unduh video-only + audio-only lalu mux jadi satu file (MediaMuxer Android, tanpa ffmpeg). */
     private fun runYtMerge(
-        context: Context, task: DownloadTask, pkg: YouTubeBridge.Package, name: String?,
+        task: DownloadTask, pkg: YouTubeBridge.Package, name: String?,
         maxConn: Int, job: Job, onChange: (DownloadTask) -> Unit
     ) {
         val temps = mutableListOf<File>()
@@ -723,32 +682,32 @@ object Engine {
             refreshParent()
 
             // Pakai ulang sub-stream yang sudah lengkap dari run sebelumnya (resume hemat kuota)
-            val rV = reuseTemp(context, task.id, "ytv", task.subVInfo)
+            val rV = reuseTemp(task.id, "ytv", task.subVInfo)
             if (rV != null) {
                 temps.add(rV); vAcc = rV.length(); vTot = vAcc; refreshParent()
             } else {
-                temps.add(downloadSub(context, pkg.videoUrl!!, maxConn, job, task, onChange, "ytv",
+                temps.add(downloadSub(pkg.videoUrl!!, maxConn, job, task, onChange, "ytv",
                     onProgress = { acc, tot -> vAcc = acc; vTot = tot; refreshParent() }))
                 vAcc = temps.last().length(); vTot = vAcc; refreshParent()
                 task.subVInfo = "$vAcc:$vTot"
-                Repo.touch(context, force = true)
+                Repo.touch(force = true)
             }
             if (job.cancel.get()) { stopClean(task, job, onChange, temps); return }
-            val rA = reuseTemp(context, task.id, "yta", task.subAInfo)
+            val rA = reuseTemp(task.id, "yta", task.subAInfo)
             if (rA != null) {
                 temps.add(rA); aAcc = rA.length(); aTot = aAcc; refreshParent()
             } else {
-                temps.add(downloadSub(context, pkg.audioUrl!!, maxConn, job, task, onChange, "yta",
+                temps.add(downloadSub(pkg.audioUrl!!, maxConn, job, task, onChange, "yta",
                     onProgress = { acc, tot -> aAcc = acc; aTot = tot; refreshParent() }))
                 aAcc = temps.last().length(); aTot = aAcc; refreshParent()
                 task.subAInfo = "$aAcc:$aTot"
-                Repo.touch(context, force = true)
+                Repo.touch(force = true)
             }
             if (job.cancel.get()) { stopClean(task, job, onChange, temps); return }
 
             val base = name?.ifBlank { null } ?: "youtube_video"
             // v0.3c: merger MP4 manual (tanpa MediaMuxer) untuk pasangan mp4 progressif
-            val tmpMerged = File(context.filesDir, "$base._merged.mp4")
+            val tmpMerged = File(P.workDir, "$base._merged.mp4")
             val mergerRan = runCatching { Mp4Merger.mergeToMp4(temps[0], temps[1], tmpMerged) }
                 .getOrDefault(false)
             val sumSrc = temps.sumOf { it.length() }
@@ -757,10 +716,10 @@ object Engine {
                 tmpMerged.length() <= sumSrc + 8L * 1024 * 1024 // batas overhead moov; cegah salinan liar
             val trackOk = mergerRan && sizeOk && validDualTrack(tmpMerged)
             if (!mergerRan || !trackOk) {
-                android.util.Log.i("KilatDown", "merger ditolak: ran=$mergerRan trackOk=$trackOk len=${tmpMerged.length()}")
+                Log.i("KilatDown", "merger ditolak: ran=$mergerRan trackOk=$trackOk len=${tmpMerged.length()}")
                 // simpan salinan untuk diagnosis struktural (sementara)
                 if (mergerRan) runCatching {
-                    val dbg = File(context.getExternalFilesDir(null), "reject_${System.currentTimeMillis()}.mp4")
+                    val dbg = File(P.debugDir ?: return@runCatching, "reject_${System.currentTimeMillis()}.mp4")
                     tmpMerged.copyTo(dbg, overwrite = true)
                     Log.i("KilatDown", "reject copy: ${dbg.absolutePath}")
                 }
@@ -770,7 +729,7 @@ object Engine {
                 task.fileName = base + ".mp4"
                 task.totalSize = tmpMerged.length()
                 task.error = null
-                task.savedPath = saveNamed(context, task.fileName, tmpMerged, task)
+                task.savedPath = saveNamed(task.fileName, tmpMerged, task)
                 task.status = Status.DONE
                 task.speedBps = 0.0
                 onChange(task)
@@ -778,19 +737,19 @@ object Engine {
             }
             runCatching { tmpMerged.delete() }
             val res = try {
-                Mux.merge(temps[0], temps[1], context.filesDir, base)
+                P.mux(temps[0], temps[1], P.workDir, base)
             } catch (muxErr: Exception) {
                 // Fallback jujur: simpan video & audio terpisah agar user tetap dapat media
-                val vMime = Mux.mimeOf(temps[0], true)
-                val aMime = Mux.mimeOf(temps[1], false)
+                val vMime = P.mimeOf(temps[0], true)
+                val aMime = P.mimeOf(temps[1], false)
                 val vWebm = vMime != null && (vMime.startsWith("video/webm") || vMime.contains("vp8") ||
                     vMime.contains("vp9") || vMime.contains("av01") || vMime.contains("av1"))
                 val vExt = if (vWebm) ".webm" else ".mp4"
                 val aExt = if (aMime != null && (aMime.contains("webm") || aMime.contains("opus") || aMime.contains("vorbis"))) ".webm"
                     else if (aMime != null && (aMime.contains("mp4") || aMime.contains("aac"))) ".m4a" else ".bin"
                 Log.w(TAG, "mux YouTube gagal -> simpan terpisah", muxErr)
-                task.savedPath = saveNamed(context, "$base (audio)$aExt", temps[1], task)
-                saveNamed(context, "$base (video)$vExt", temps[0], task)
+                task.savedPath = saveNamed("$base (audio)$aExt", temps[1], task)
+                saveNamed("$base (video)$vExt", temps[0], task)
                 task.error = "Penggabungan gagal (${muxErr.message}); video & audio disimpan terpisah"
                 task.status = Status.DONE
                 task.speedBps = 0.0
@@ -802,7 +761,7 @@ object Engine {
                 task.fileName = (if (task.fileName.isBlank()) base else task.fileName) + ".$ext"
             }
             task.totalSize = res.outFile.length()
-            val saved = saveToDownloads(context, task, res.outFile)
+            val saved = saveToDownloads(task, res.outFile)
             task.savedPath = saved
             task.status = Status.DONE
             task.speedBps = 0.0
@@ -815,34 +774,17 @@ object Engine {
     }
 
     /** Kembalikan file sub-stream yang sudah lengkap dari run sebelumnya; null bila tak valid. */
-    private fun reuseTemp(context: Context, taskId: String, prefix: String, info: String?): File? {
+    private fun reuseTemp(taskId: String, prefix: String, info: String?): File? {
         if (info == null) return null
         val len = info.substringBefore(':').toLongOrNull() ?: return null
         if (len <= 0) return null
-        val f = File(context.filesDir, "part_$prefix-$taskId.bin")
+        val f = File(P.workDir, "part_$prefix-$taskId.bin")
         return if (f.exists() && f.length() == len) f else null
     }
 
     /** Hasil mux/merger dianggap sehat bila punya trak video & audio (durasi trak fMP4 bisa -1
      *  sebelum fragmen diparse, jadi jangan disyaratkan). */
-    private fun validDualTrack(f: File): Boolean {
-        val ex = android.media.MediaExtractor()
-        return try {
-            ex.setDataSource(f.absolutePath)
-            var v = 0; var a = 0
-            for (i in 0 until ex.trackCount) {
-                val fm = ex.getTrackFormat(i)
-                val mime = fm.getString(android.media.MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("video/")) v++
-                if (mime.startsWith("audio/")) a++
-            }
-            v >= 1 && a >= 1
-        } catch (e: Exception) {
-            false
-        } finally {
-            runCatching { ex.release() }
-        }
-    }
+    private fun validDualTrack(f: File): Boolean = runCatching { P.hasVideoAndAudio(f) }.getOrDefault(false)
 
     private fun stopClean(
         task: DownloadTask, job: Job, onChange: (DownloadTask) -> Unit, temps: List<File>
@@ -856,21 +798,21 @@ object Engine {
     /** Sub-unduh sementara (tak dipersisten) memakai mesin chunk yang sama; return file hasilnya.
      *  Nama part file deterministik (prefix-parentId) supaya bisa dipakai ulang saat resume. */
     private fun downloadSub(
-        context: Context, url: String, maxConn: Int, job: Job,
+        url: String, maxConn: Int, job: Job,
         parent: DownloadTask, onChange: (DownloadTask) -> Unit,
         prefix: String,
         onProgress: ((Long, Long) -> Unit)? = null
     ): File {
         val sub = DownloadTask(id = "$prefix-${parent.id}", url = url, fileName = "",
             headers = parent.headers, userAgent = parent.userAgent)
-        runTask(context, sub, maxConn, job, { s ->
+        runTask(sub, maxConn, job, { s ->
             parent.speedBps = s.speedBps   // kecepatan live ke UI induk
-            onProgress?.invoke(s.partFile(context).length(), s.totalSize) // progres live induk
+            onProgress?.invoke(s.partFile().length(), s.totalSize) // progres live induk
             onChange(parent)
         }, finalize = false)
-        val f = sub.partFile(context)
+        val f = sub.partFile()
         if (!f.exists() || f.length() <= 0) throw RuntimeException("Sub-unduh gagal untuk $url")
-        android.util.Log.i("KilatDown", "sub-unduh selesai: ${f.length()} B <- ${url.take(60)}")
+        Log.i("KilatDown", "sub-unduh selesai: ${f.length()} B <- ${url.take(60)}")
         return f
     }
 
@@ -893,7 +835,7 @@ object Engine {
 
     private fun openHttp(urlStr: String, task: DownloadTask? = null): HttpURLConnection =
         (URL(urlStr.also { Guard.check(it) }).openConnection() as HttpURLConnection).apply {
-            SslV4.applyIfEnabled(this, Engine.appCtx?.let { Repo.isIpv4Only(it) } == true)
+            SslV4.applyIfEnabled(this, Repo.isIpv4Only())
             instanceFollowRedirects = true
             connectTimeout = CONNECT_TIMEOUT
             readTimeout = READ_TIMEOUT
@@ -943,7 +885,7 @@ object Engine {
 
     /** Downloader HLS/m3u8 generik: master->varian terbaik, segmen paralel, EXT-X-MAP (fMP4) didukung. */
     private fun runHlsTask(
-        context: Context, task: DownloadTask, maxConn: Int,
+        task: DownloadTask, maxConn: Int,
         job: Job, onChange: (DownloadTask) -> Unit, capHeight: Int? = null
     ) {
         val master = httpGetText(task.url, task = task) ?: throw RuntimeException("Gagal memuat playlist HLS")
@@ -1039,7 +981,7 @@ object Engine {
         var acc = 0L
         for (i in items.indices) { offsets[i] = acc; acc += lens[i] }
 
-        val part = task.partFile(context)
+        val part = task.partFile()
         part.delete(); part.createNewFile()
         RandomAccessFile(part, "rw").use { it.setLength(total) }
         task.totalSize = total
@@ -1123,7 +1065,7 @@ object Engine {
         val ext = if (hadMap) ".mp4" else ".ts"
         if (task.fileName.isBlank()) task.fileName = (base.ifBlank { "hls_video" } + ext)
         else if (task.fileName.substringAfterLast('.', "").isBlank()) task.fileName += ext
-        val saved = saveToDownloads(context, task, part)
+        val saved = saveToDownloads(task, part)
         task.savedPath = saved
         task.status = Status.DONE
         task.speedBps = 0.0

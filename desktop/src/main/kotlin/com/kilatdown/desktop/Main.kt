@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Seaghost Creative. Lihat berkas NOTICE untuk syarat tambahan (kredit & nama/logo).
+
+package com.kilatdown.desktop
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.*
+import com.kilatdown.*
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import javax.swing.SwingUtilities
+import kotlin.concurrent.thread
+
+fun main(args: Array<String>) {
+    val platform = DesktopPlatform { Antrian.kick() }
+    Kilat.platform = platform
+    Aksi.platform = platform
+    // Desktop: IPv4 diatur lewat properti JVM sebelum jaringan dipakai (SslV4 khusus Android)
+    SslV4.supported = false
+    if (Repo.isIpv4Only()) System.setProperty("java.net.preferIPv4Stack", "true")
+    // Tanpa ffmpeg, utamakan pasangan MP4 YouTube supaya penggabung bawaan bisa dipakai
+    YouTubeBridge.preferMp4 = Ffmpeg.path == null
+    runCatching { javax.swing.UIManager.setLookAndFeel(javax.swing.UIManager.getSystemLookAndFeelClassName()) }
+    platform.log('I', "KilatDown desktop ${Pembaruan.versiSaatIni} mulai; ffmpeg=${Ffmpeg.path}")
+
+    val k = Keadaan()
+    Repo.ensureLoaded()
+    val segarkan: (List<DownloadTask>) -> Unit = { list ->
+        val baris = list.map(::keBaris)
+        SwingUtilities.invokeLater { k.tugas = baris }
+    }
+    Repo.addListener(segarkan)
+    segarkan(synchronized(Repo) { Repo.tasks.toList() })
+    Antrian.mulai()
+    // `KilatDown <url> [url…]`: tambahkan langsung (dipakai pintasan "Buka dengan" / skrip)
+    args.filter { it.startsWith("http://") || it.startsWith("https://") }.takeIf { it.isNotEmpty() }?.let {
+        val n = Aksi.tambah(it.joinToString("\n"), null)
+        if (Aksi.lastBlocked > 0) k.pesan = Guard.MESSAGE else if (n > 0) k.pesan = "$n unduhan ditambahkan"
+    }
+    Runtime.getRuntime().addShutdownHook(Thread { runCatching { Antrian.tutup() } })
+
+    thread(isDaemon = true, name = "kilat-pembaruan") {
+        runCatching { if (Pembaruan.perluCek()) Pembaruan.cek()?.let { SwingUtilities.invokeLater { k.pembaruan = it } } }
+            .onFailure { platform.log('W', "cek pembaruan gagal", it) }
+    }
+
+    val ditawarkan = mutableSetOf<String>()
+    synchronized(Repo) { Repo.tasks.forEach { ditawarkan.add(it.url) } }
+
+    application {
+        var tampil by remember { mutableStateOf(true) }
+        val trayState = rememberTrayState()
+        val adaTray = remember { isTraySupported }
+        val ikon = painterResource("ikon.png")
+
+        fun keluar() { Antrian.tutup(); exitApplication() }
+
+        // Notifikasi selesai/gagal lewat tray (bila ada)
+        DisposableEffect(Unit) {
+            Antrian.onFinished = { t ->
+                if (adaTray) trayState.sendNotification(
+                    if (t.status == Status.DONE) Notification("Unduhan selesai", namaTampil(t), Notification.Type.Info)
+                    else Notification("Unduhan gagal", namaTampil(t) + (t.error?.let { "\n$it" } ?: ""), Notification.Type.Warning)
+                )
+            }
+            onDispose { Antrian.onFinished = null }
+        }
+
+        if (adaTray) Tray(
+            icon = painterResource("ikon-tray.png"),
+            state = trayState,
+            tooltip = "KilatDown",
+            onAction = { tampil = true },
+            menu = {
+                Item("Tampilkan KilatDown", onClick = { tampil = true })
+                Item("Tambah URL dari papan klip", onClick = {
+                    tampil = true
+                    k.dialog = Dialog.Tambah(Sistem.bacaPapanKlip()?.trim()?.takeIf { it.startsWith("http") } ?: "")
+                })
+                Separator()
+                Item("Lanjutkan semua", onClick = { Antrian.lanjutSemua() })
+                Item("Jeda semua", onClick = { Antrian.jedaSemua() })
+                Separator()
+                Item("Keluar", onClick = { keluar() })
+            }
+        )
+
+        val winState = rememberWindowState(size = DpSize(980.dp, 680.dp), position = WindowPosition(Alignment.Center))
+        Window(
+            onCloseRequest = {
+                // Unduhan masih jalan dan ada tray: sembunyikan saja, unduhan tetap berlanjut
+                if (adaTray && Antrian.adaYangJalan()) {
+                    tampil = false
+                    trayState.sendNotification(Notification("KilatDown tetap berjalan",
+                        "Unduhan berlanjut di latar. Klik ikon tray untuk membuka.", Notification.Type.None))
+                } else keluar()
+            },
+            visible = tampil,
+            state = winState,
+            title = "KilatDown",
+            icon = ikon,
+        ) {
+            window.minimumSize = java.awt.Dimension(640, 420)
+            // Tawarkan tautan di papan klip saat jendela kembali difokus (seperti versi Android)
+            DisposableEffect(Unit) {
+                val l = object : WindowAdapter() {
+                    override fun windowGainedFocus(e: WindowEvent?) {
+                        if (k.dialog != null) return
+                        val txt = Sistem.bacaPapanKlip()?.trim() ?: return
+                        if (!(txt.startsWith("http://") || txt.startsWith("https://")) || txt.contains('\n')) return
+                        if (txt in ditawarkan || Guard.isBlocked(txt)) return
+                        ditawarkan.add(txt)
+                        k.tawaranKlip = txt
+                    }
+                }
+                window.addWindowFocusListener(l)
+                onDispose { window.removeWindowFocusListener(l) }
+            }
+            TemaKilat(k.terang) { LayarUtama(k) }
+        }
+    }
+}

@@ -73,7 +73,19 @@ Kuncinya ada di **segmentasi dinamis**: koneksi yang lambat tidak dibiarkan mena
   adb shell am start -a com.kilatdown.ADD_URL --es url "https://contoh.com/berkas.zip" --es quality 720
   ```
 
-## Unduh
+## Windows & Linux
+
+Versi desktop memakai mesin unduh yang sama (modul `core`). Unduh dari [**Releases**](../../releases) (rilis bertag `desktop-v…`):
+
+| OS | Berkas |
+|---|---|
+| Windows 10/11 (64-bit) | `KilatDown-…-windows-x64.msi` (pasang tanpa hak admin) atau `…-portable.zip` |
+| Ubuntu/Debian (64-bit) | `kilatdown_…_amd64.deb` → `sudo apt install ./kilatdown_…_amd64.deb` |
+| Linux lain | `KilatDown-…-linux-x64.tar.gz`, jalankan `KilatDown/bin/KilatDown` |
+
+Hasil unduhan masuk ke `Unduhan/KilatDown/<kategori>` (bisa diganti di menu). Pasang **ffmpeg** (opsional) agar video YouTube resolusi tinggi berformat WebM ikut tergabung jadi satu berkas; tanpa ffmpeg KilatDown memilih format MP4. Tambah unduhan dari terminal: `KilatDown "https://contoh.com/berkas.zip"`.
+
+## Unduh (Android)
 
 APK ada di halaman [**Releases**](../../releases), bertanda tangan resmi Seaghost Creative. Butuh Android 13 ke atas.
 
@@ -94,12 +106,19 @@ cd kilatdown
 echo "sdk.dir=/path/ke/android-sdk" > local.properties
 gradle assembleDebug
 # hasil: app/build/outputs/apk/debug/app-debug.apk (paket com.seaghostcreative.kilatdown.debug)
+
+# desktop (tanpa Android SDK):
+gradle -PhanyaDesktop :desktop:run              # jalankan
+gradle -PhanyaDesktop :desktop:packageDeb       # Linux .deb (packageMsi di Windows)
 ```
 
 ## Struktur kode
 
+Tiga modul: `core/` (mesin unduh JVM murni, dipakai bersama), `app/` (Android), `desktop/` (Windows & Linux, Compose Multiplatform).
+
 | Berkas | Isi |
 |---|---|
+| `Platform.kt` | Antarmuka pembeda Android/desktop (tempat simpan, setelan, penggabung) |
 | `Engine.kt` | Mesin unduh: chunk dinamis, HLS, pembatas bandwidth, retry |
 | `DownloadService.kt` | Foreground service, notifikasi, penjadwal |
 | `YouTubeBridge.kt` | Jembatan ke NewPipeExtractor |
@@ -109,13 +128,14 @@ gradle assembleDebug
 | `Guard.kt` | Penolakan konten yang dilindungi |
 | `Updater.kt` | Pemeriksa pembaruan dari GitHub Releases |
 | `Repo.kt` / `Model.kt` | Penyimpanan dan model tugas unduh |
-| `MainActivity.kt` / `DownloadAdapter.kt` | Antarmuka |
+| `MainActivity.kt` / `DownloadAdapter.kt` | Antarmuka Android |
+| `desktop/…/Main.kt`, `Ui.kt`, `Antrian.kt` | Jendela, tray, antarmuka, dan antrian versi desktop |
 
 Perjalanan tiap versi dan hasil ujinya tercatat di [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Konten yang dilindungi
 
-KilatDown menolak mengunduh dari **Layar Rumah**, server media pribadi Seaghost Creative, lewat jalan masuk mana pun: domainnya, pola alamat stream-nya, dan jawaban khas servernya. Logikanya ada di [`Guard.kt`](app/src/main/java/com/kilatdown/Guard.kt).
+KilatDown menolak mengunduh dari **Layar Rumah**, server media pribadi Seaghost Creative, lewat jalan masuk mana pun: domainnya, pola alamat stream-nya, dan jawaban khas servernya. Logikanya ada di [`Guard.kt`](core/src/main/kotlin/com/kilatdown/Guard.kt).
 
 ## Catatan hukum
 

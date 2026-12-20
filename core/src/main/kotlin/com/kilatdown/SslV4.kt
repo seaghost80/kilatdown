@@ -20,8 +20,12 @@ import javax.net.ssl.SSLSocketFactory
 object SslV4 {
     private const val TAG = "KilatDown"
 
+    /** Desktop mematikan ini: JVM desktop memakai java.net.preferIPv4Stack sejak awal, dan
+     *  soket berlapis JDK akan kehilangan SNI bila host diganti IP. */
+    @Volatile var supported = true
+
     fun applyIfEnabled(conn: Any, enabled: Boolean) {
-        if (!enabled) return
+        if (!enabled || !supported) return
         if (conn is HttpsURLConnection) conn.sslSocketFactory = V4Factory()
     }
 
@@ -29,7 +33,7 @@ object SslV4 {
         return try {
             InetAddress.getAllByName(host).firstOrNull { it is java.net.Inet4Address }?.hostAddress
         } catch (e: Exception) {
-            android.util.Log.w(TAG, "resolve gagal $host: " + e.message); null
+            Log.w(TAG, "resolve gagal $host: " + e.message); null
         }
     }
 
@@ -64,12 +68,12 @@ object SslV4 {
                         val m = p.javaClass.getMethod("setPeerHost", String::class.java)
                         m.invoke(p, host)
                         s.sslParameters = p
-                        android.util.Log.i(TAG, "v4-pinned $host -> $ip (SNI dipertahankan)")
+                        Log.i(TAG, "v4-pinned $host -> $ip (SNI dipertahankan)")
                     } catch (_: Throwable) { /* platform tanpa setPeerHost: biarkan default */ }
                 }
                 s
             } catch (e: Exception) {
-                android.util.Log.w(TAG, "v4-pin gagal untuk $host: ${'$'}{e.message}", e)
+                Log.w(TAG, "v4-pin gagal untuk $host: ${'$'}{e.message}", e)
                 base.createSocket(host, port)
             }
         }

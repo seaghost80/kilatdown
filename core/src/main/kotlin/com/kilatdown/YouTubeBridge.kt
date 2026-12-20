@@ -3,7 +3,6 @@
 
 package com.kilatdown
 
-import android.util.Log
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
@@ -29,6 +28,9 @@ object YouTubeBridge {
         val audioUrl: String?
     )
 
+    /** Desktop tanpa ffmpeg: utamakan pasangan MP4 (H.264+AAC) supaya Mp4Merger bisa menggabung. */
+    @Volatile var preferMp4 = false
+
     @Volatile private var inited = false
 
     private fun ensureInit() {
@@ -47,7 +49,9 @@ object YouTubeBridge {
         val title = runCatching { info.name }.getOrNull()?.ifBlank { null }
         // muxed (video+audio satu file) paling praktis; cap = batas resolusi pemilih kualitas
         val muxed = pickByHeight(info.videoStreams, { resHeight(it.getResolution()) }, cap)
-        val vOnly = pickByHeight(info.videoOnlyStreams, { resHeight(it.getResolution()) }, cap)
+        val vSrc = if (preferMp4) info.videoOnlyStreams.filter { familyOf(it) == "mp4" }.ifEmpty { info.videoOnlyStreams }
+        else info.videoOnlyStreams
+        val vOnly = pickByHeight(vSrc, { resHeight(it.getResolution()) }, cap)
         // Pair audio sederasi kontainer video (mp4↔mp4, webm↔webm) agar MediaMuxer menerima track-nya
         val vFam = familyOf(vOnly) ?: familyOf(muxed)
         val audioPool = if (vFam != null) info.audioStreams.filter { familyOf(it) == vFam }
@@ -108,7 +112,7 @@ object YouTubeBridge {
 
         private fun doExecute(request: Request): Response {
             val c = URL(request.url()).openConnection() as HttpURLConnection
-            SslV4.applyIfEnabled(c, Engine.appCtx?.let { Repo.isIpv4Only(it) } == true)
+            SslV4.applyIfEnabled(c, Repo.isIpv4Only())
             try {
                 c.instanceFollowRedirects = true
                 c.connectTimeout = 20_000

@@ -3,7 +3,6 @@
 
 package com.kilatdown
 
-import android.content.Context
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** In-memory task list + change notifications + settings. */
@@ -12,11 +11,11 @@ object Repo {
 
     /** Hapus file part sementara yatim: milik task tak dikenal ATAU task yang sudah tamat
      *  (DONE/CANCELED/ERROR tidak akan memakai part lagi); task aktif dilindungi. */
-    fun sweepOrphanParts(context: android.content.Context) {
+    fun sweepOrphanParts() {
         try {
             val snap = synchronized(this) { tasks.map { it.id to it.status } }.toMap()
             val cutoff = System.currentTimeMillis() - 6 * 3600_000L
-            context.filesDir?.listFiles()?.forEach { f ->
+            Kilat.platform.workDir.listFiles()?.forEach { f ->
                 val n = f.name
                 if (!n.startsWith("part_") || !n.endsWith(".bin")) return@forEach
                 val mid = n.removePrefix("part_").removeSuffix(".bin")
@@ -27,11 +26,11 @@ object Repo {
                 val aktif = st == Status.QUEUED || st == Status.RUNNING || st == Status.PAUSED
                 val hapus = if (tamat) true else if (!aktif) f.lastModified() < cutoff else false
                 if (hapus) {
-                    if (runCatching { f.delete() }.isSuccess) android.util.Log.i(TAG, "sweep orphan part: $n")
+                    if (runCatching { f.delete() }.isSuccess) Log.i(TAG, "sweep orphan part: $n")
                 }
             }
         } catch (e: Exception) {
-            android.util.Log.w(TAG, "sweepOrphanParts", e)
+            Log.w(TAG, "sweepOrphanParts", e)
         }
     }
     private var loaded = false
@@ -39,11 +38,11 @@ object Repo {
     private val listeners = CopyOnWriteArrayList<(List<DownloadTask>) -> Unit>()
     private var lastPersist = 0L
 
-    fun ensureLoaded(context: Context) {
+    fun ensureLoaded() {
         if (loaded) return
         synchronized(this) {
             if (!loaded) {
-                tasks.addAll(TaskStore.load(context))
+                tasks.addAll(TaskStore.load())
                 loaded = true
             }
         }
@@ -51,28 +50,28 @@ object Repo {
 
     fun find(id: String) = tasks.firstOrNull { it.id == id }
 
-    fun add(context: Context, t: DownloadTask) {
-        ensureLoaded(context)
+    fun add(t: DownloadTask) {
+        ensureLoaded()
         synchronized(this) { tasks.add(0, t) }
-        persist(context, force = true)
+        persist(force = true)
     }
 
-    fun remove(context: Context, id: String) {
-        ensureLoaded(context)
+    fun remove(id: String) {
+        ensureLoaded()
         synchronized(this) { tasks.removeAll { it.id == id } }
-        persist(context, force = true)
+        persist(force = true)
     }
 
     /** Called by engine callbacks; throttled disk writes, immediate on state changes. */
-    fun touch(context: Context, force: Boolean) {
-        ensureLoaded(context)
+    fun touch(force: Boolean) {
+        ensureLoaded()
         val now = System.currentTimeMillis()
         if (!force && now - lastPersist < 2000) { fire(); return }
-        persist(context, force = true)
+        persist(force = true)
     }
 
-    private fun persist(context: Context, force: Boolean) {
-        synchronized(this) { TaskStore.save(context, tasks.toList()) }
+    private fun persist(force: Boolean) {
+        synchronized(this) { TaskStore.save(tasks.toList()) }
         lastPersist = System.currentTimeMillis()
         fire()
     }
@@ -87,39 +86,21 @@ object Repo {
 
     // --- settings ---
     private const val PREFS = "kilatdown_settings"
+    private val prefs get() = Kilat.platform.prefs(PREFS)
 
-    fun getMaxConn(context: Context) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("num_connections", 8)
+    fun getMaxConn() = prefs.getInt("num_connections", 8)
+    fun setMaxConn(n: Int) = prefs.putInt("num_connections", n)
 
-    fun setMaxConn(context: Context, n: Int) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("num_connections", n).apply()
-
-    fun isIpv4Only(context: Context) =
-        // Default true: mayoritas jaringan seluler/DC bermasalah pada IPv6; bisa dimatikan user
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("ipv4_only", true)
+    // Default true: mayoritas jaringan seluler/DC bermasalah pada IPv6; bisa dimatikan user
+    fun isIpv4Only() = prefs.getBoolean("ipv4_only", true)
+    /** Berlaku setelah restart aplikasi (properti JVM dibaca sekali saat init). */
+    fun setIpv4Only(enabled: Boolean) = prefs.putBoolean("ipv4_only", enabled)
 
     /** Tema terang hanya bila dipilih pengguna; bawaannya gelap (sesuai logo). */
-    fun isLightTheme(context: Context) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("tema_terang", false)
-
-    fun setLightTheme(context: Context, light: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("tema_terang", light).apply()
-        applyTheme(context)
-    }
-
-    fun applyTheme(context: Context) = androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
-        if (isLightTheme(context)) androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
-        else androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
-    )
-
-    /** Berlaku setelah restart aplikasi (properti JVM dibaca sekali saat init). */
-    fun setIpv4Only(context: Context, enabled: Boolean) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("ipv4_only", enabled).apply()
+    fun isLightTheme() = prefs.getBoolean("tema_terang", false)
+    fun setLightTheme(light: Boolean) = prefs.putBoolean("tema_terang", light)
 
     // --- batas kecepatan (0 = tanpa batas); berlaku live ke engine yang sedang jalan ---
-    fun getSpeedLimitKbps(context: Context) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("speed_limit_kbps", 0)
-
-    fun setSpeedLimitKbps(context: Context, kbps: Int) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("speed_limit_kbps", kbps).apply()
+    fun getSpeedLimitKbps() = prefs.getInt("speed_limit_kbps", 0)
+    fun setSpeedLimitKbps(kbps: Int) = prefs.putInt("speed_limit_kbps", kbps)
 }

@@ -1,0 +1,81 @@
+# Bangun KilatDown desktop: .msi + .zip (Windows) dan .deb + .tar.gz (Linux).
+# Jalan saat tag "desktop-vX.Y.Z" didorong; berkas dilampirkan ke rilis GitHub bertag sama.
+# Catatan rilis diambil dari docs/rilis-desktop/<tag>.md (wajib ada sebelum tag didorong).
+name: Desktop
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rilis:
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buat rilis (pre-release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --prerelease --title "KilatDown Desktop ${TAG#desktop-v}" \
+              --notes-file "docs/rilis-desktop/$TAG.md"
+
+  bangun:
+    needs: [rilis]
+    if: always() && (needs.rilis.result == 'success' || needs.rilis.result == 'skipped')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            tugas: packageMsi createDistributable
+          # 22.04 sengaja: dependensi .deb hasil jpackage mengikuti OS pembangun,
+          # dan nama paket 22.04 juga dipenuhi 24.04 (bukan sebaliknya).
+          - os: ubuntu-22.04
+            tugas: packageDeb createDistributable
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14"
+      - name: Uji core
+        run: gradle -PhanyaDesktop :core:test --no-daemon
+      - name: Bangun paket
+        run: gradle -PhanyaDesktop ${{ matrix.tugas }} --no-daemon
+        shell: bash
+      - name: Kumpulkan berkas
+        shell: bash
+        run: |
+          V=$(grep -oP 'val versiDesktop = "\K[^"]+' desktop/build.gradle.kts)
+          mkdir -p keluaran
+          B=desktop/build/compose/binaries/main
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp $B/msi/*.msi "keluaran/KilatDown-$V-windows-x64.msi"
+            (cd $B/app && 7z a -tzip "$GITHUB_WORKSPACE/keluaran/KilatDown-$V-windows-x64-portable.zip" KilatDown >/dev/null)
+          else
+            cp $B/deb/*.deb "keluaran/kilatdown_${V}_amd64.deb"
+            tar -C $B/app -czf "keluaran/KilatDown-$V-linux-x64.tar.gz" KilatDown
+          fi
+          (cd keluaran && sha256sum * > "SHA256SUMS-$RUNNER_OS.txt")
+          ls -la keluaran
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kilatdown-${{ runner.os }}
+          path: keluaran/*
+      - name: Lampirkan ke rilis
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" keluaran/* --clobber

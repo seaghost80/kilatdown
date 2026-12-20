@@ -3,7 +3,6 @@
 
 package com.kilatdown
 
-import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -57,7 +56,7 @@ class DownloadTask(
     var headers: String? = null,    // baris "Nama: nilai" (cookie/auth) kustom per-task
     var userAgent: String? = null,  // UA kustom per-task (null = UA bawaan engine)
     var sha256: String? = null,     // hash file hasil (dihitung otomatis pasca-DONE)
-    var repeatRule: String? = null, // "D HH:mm" harian / "W<d> HH:mm" mingguan (d=2..8 Sen..Min ISO)
+    var repeatRule: String? = null, // "D HH:mm" harian / "W<d> HH:mm" mingguan (d ISO 1=Sen..7=Min)
     var nextRepeatAt: Long? = null, // epoch ms kejadian berulang berikutnya
     val chunks: MutableList<Chunk> = mutableListOf(),
     val addedAt: Long = System.currentTimeMillis()
@@ -84,8 +83,8 @@ class DownloadTask(
         return true
     }
 
-    fun partFile(context: Context): File =
-        File(context.filesDir, "part_$id.bin")
+    fun partFile(): File =
+        File(Kilat.platform.workDir, "part_$id.bin")
 
     fun toJson() = JSONObject().apply {
         put("id", id); put("url", url); put("fileName", fileName)
@@ -149,8 +148,8 @@ object TaskStore {
     private const val PREFS = "kilatdown_tasks"
     private const val STORE_FIELD = "tasks"
 
-    fun load(context: Context): MutableList<DownloadTask> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(STORE_FIELD, "[]") ?: "[]"
+    fun load(): MutableList<DownloadTask> {
+        val raw = Kilat.platform.prefs(PREFS).getString(STORE_FIELD, "[]") ?: "[]"
         val out = mutableListOf<DownloadTask>()
         val arr = JSONArray(raw)
         for (i in 0 until arr.length()) {
@@ -161,11 +160,10 @@ object TaskStore {
         return out
     }
 
-    fun save(context: Context, tasks: List<DownloadTask>) {
+    fun save(tasks: List<DownloadTask>) {
         val arr = JSONArray()
         tasks.forEach { arr.put(it.toJson()) }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(STORE_FIELD, arr.toString()).apply()
+        Kilat.platform.prefs(PREFS).putString(STORE_FIELD, arr.toString())
     }
 }
 

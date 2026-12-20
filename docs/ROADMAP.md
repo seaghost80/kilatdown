@@ -90,5 +90,25 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 - Tersedia juga di aplikasi.seaghostcreative.com.
 - Perbaikan: ukuran unduhan ("20.6 MB / 336.0 MB") terpotong oleh teks kecepatan saat berjalan; kecepatan dan sisa waktu kini di baris status ("Mengunduh · 1.3 MB/s · sisa 3:10"), ukuran selalu utuh.
 
+## Desktop 0.7.0 "Windows & Linux" (20 Des 2026)
+- **Mesin dipecah jadi modul `core`** (JVM murni): `Engine`, HLS, `YouTubeBridge`, `Mp4Merger`, `Guard`, `Model`, `Repo` kini dipakai Android (`:app`) dan desktop (`:desktop`). Bagian yang beda per OS lewat antarmuka `Platform` (`AndroidPlatform`: MediaStore/SharedPreferences/MediaMuxer; `DesktopPlatform`: folder Unduhan/berkas .properties/ffmpeg opsional).
+- **Aplikasi desktop** (Compose Multiplatform): tampilan navy+neon ala Android (chip filter, baris berikon, progres, kecepatan · sisa waktu), dialog Tambah (multi-URL + kualitas, papan klip otomatis terisi), tawaran tautan papan klip saat jendela difokus, Properti (jadwal, ulang harian/mingguan, header, User-Agent), menu (lanjut/jeda semua, batas kecepatan, koneksi, folder unduhan, tema terang, IPv4, bersihkan, Tentang), ikon tray + notifikasi selesai/gagal, tutup jendela saat mengunduh = tetap jalan di tray. `KilatDown <url>` dari baris perintah menambah unduhan. Banner pembaruan dari rilis GitHub bertag `desktop-v…` (membuka unduhan di peramban; tanpa hitungan pemakai).
+- YouTube di desktop: tanpa ffmpeg memilih pasangan MP4 (H.264+AAC) agar `Mp4Merger` bisa menggabung; dengan ffmpeg di PATH, pasangan WebM ikut digabung (`-c copy`).
+- **Paket**: `.msi` + zip portabel (Windows), `.deb` + tar.gz (Linux), runtime Java ikut dibundel (±58 MB). Dibangun GitHub Actions (`.github/workflows/desktop.yml`) saat tag `desktop-vX.Y.Z` didorong; .deb dibangun di Ubuntu 22.04 supaya dependensinya juga cocok untuk 24.04.
+- **Perbaikan di core (ikut Android)**: pembatas kecepatan bocor ±3,5x dengan 8 koneksi (jendela direset tiap detik + tidur dibatasi 400 ms) → ember token terjadwal, kini tepat di batas; nama tersimpan "x (1).zip" kini tampil di daftar (dulu tetap "x.zip"); aturan ulang mingguan "W1" jatuh di hari Minggu padahal dialog bilang Senin → `Jadwal.computeNext` bersama (1=Sen..7=Min).
+
+### Matriks uji desktop 0.7.0 (Linux, layar virtual Xvfb; Windows hanya lewat CI)
+| Uji | Hasil |
+|---|---|
+| `:core:test` (pembatas 8 koneksi, jadwal W1/W7, penjaga Layar Rumah) | ✔ 3/3 |
+| Unduh 30 MB server lokal ber-Range, 8 koneksi | ✔ SHA-256 identik |
+| URL Layar Rumah lewat baris perintah | ✔ ditolak, tak masuk daftar |
+| YouTube "Me at the zoo" (dengan & tanpa ffmpeg, juga biner terpaket) | ✔ satu MP4 H.264+AAC 19 dtk |
+| Tambah lewat dialog (klik robot), batas 512 KB/s | ✔ laju terukur 512 KB/s |
+| Jeda → Lanjut → app dimatikan saat mengunduh → dibuka lagi | ✔ lanjut otomatis, hash utuh, folder sementara bersih |
+| Paket .deb + folder portabel (jpackage) | ✔ terbangun, biner jalan |
+| Android sesudah refactor (emulator API 34): unduh 30 MB via ADD_URL | ✔ tersimpan MediaStore, hash identik |
+| Windows .msi | ⏳ belum diuji di mesin Windows |
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

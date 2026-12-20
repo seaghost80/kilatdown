@@ -118,7 +118,7 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.getString("filter")?.let { filterKey = it }
         buildFilters()
 
-        Repo.ensureLoaded(this)
+        Repo.ensureLoaded()
 
         list = findViewById(R.id.list)
         empty = findViewById(R.id.empty)
@@ -188,7 +188,7 @@ class MainActivity : AppCompatActivity() {
         var added = 0
         lines.forEach { u ->
             if (u !in activeUrls) {
-                Repo.add(this, DownloadTask(url = u, fileName = "", quality = quality, scheduleAt = scheduleAt))
+                Repo.add(DownloadTask(url = u, fileName = "", quality = quality, scheduleAt = scheduleAt))
                 added++
             }
         }
@@ -210,8 +210,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        Repo.ensureLoaded(this)
-        Repo.sweepOrphanParts(this) // bersihkan part yatim tiap kali aplikasi dibuka
+        Repo.ensureLoaded()
+        Repo.sweepOrphanParts() // bersihkan part yatim tiap kali aplikasi dibuka
         offerClipboardLink()
         refreshUpdateBanner()
         Repo.addListener(refreshListener)
@@ -231,8 +231,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
-        menu.findItem(R.id.action_ipv4)?.isChecked = Repo.isIpv4Only(this)
-        menu.findItem(R.id.action_light_theme)?.isChecked = Repo.isLightTheme(this)
+        menu.findItem(R.id.action_ipv4)?.isChecked = Repo.isIpv4Only()
+        menu.findItem(R.id.action_light_theme)?.isChecked = Repo.isLightTheme()
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -244,10 +244,10 @@ class MainActivity : AppCompatActivity() {
             R.id.action_resume_all -> DownloadService.resumeAll(this)
             R.id.action_clear_done -> clearDone()
             R.id.action_about -> showAbout()
-            R.id.action_light_theme -> Repo.setLightTheme(this, !Repo.isLightTheme(this)) // layar dibuat ulang otomatis
+            R.id.action_light_theme -> run { Repo.setLightTheme(!Repo.isLightTheme()); Tema.apply() } // layar dibuat ulang otomatis
             R.id.action_ipv4 -> {
-                val now = !Repo.isIpv4Only(this)
-                Repo.setIpv4Only(this, now)
+                val now = !Repo.isIpv4Only()
+                Repo.setIpv4Only(now)
                 item.isChecked = now
                 Toast.makeText(
                     this,
@@ -372,7 +372,7 @@ class MainActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle("Bersihkan ${done.size} unduhan selesai?")
             .setMessage(R.string.del_msg_done)
-            .setPositiveButton("Bersihkan") { _, _ -> done.forEach { Repo.remove(this, it.id) } }
+            .setPositiveButton("Bersihkan") { _, _ -> done.forEach { Repo.remove(it.id) } }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
     }
@@ -471,7 +471,7 @@ class MainActivity : AppCompatActivity() {
             .setView(box)
             .setNeutralButton("Hapus jadwal") { _, _ ->
                 t.scheduleAt = null
-                Repo.touch(this, force = true)
+                Repo.touch(force = true)
                 DownloadService.start(this)
                 Toast.makeText(this, "Jadwal dihapus", Toast.LENGTH_SHORT).show()
             }
@@ -496,7 +496,7 @@ class MainActivity : AppCompatActivity() {
                     t.status = Status.QUEUED
                     t.userPaused = false
                 }
-                Repo.touch(this, force = true)
+                Repo.touch(force = true)
                 DownloadService.start(this)
                 Toast.makeText(
                     this,
@@ -553,7 +553,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 t.repeatRule = ruleIn.ifBlank { null }
                 if (ruleIn.isBlank()) t.nextRepeatAt = null
-                Repo.touch(this, force = true)
+                Repo.touch(force = true)
                 if (ruleIn.isNotBlank()) DownloadService.start(this) // hitung & pasang alarm berikutnya
                 Toast.makeText(this, "Tersimpan", Toast.LENGTH_SHORT).show()
             }
@@ -599,13 +599,13 @@ class MainActivity : AppCompatActivity() {
     private fun showSpeedLimitDialog() {
         val labels = arrayOf("Bebas", "512 KB/s", "1 MB/s", "2 MB/s", "5 MB/s")
         val values = intArrayOf(0, 512, 1024, 2048, 5120)
-        val current = Repo.getSpeedLimitKbps(this)
+        val current = Repo.getSpeedLimitKbps()
         var sel = values.indexOf(current).let { if (it >= 0) it else 0 }
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.menu_speed)
             .setSingleChoiceItems(labels, sel) { _, which -> sel = which }
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                Repo.setSpeedLimitKbps(this, values[sel])
+                Repo.setSpeedLimitKbps(values[sel])
                 Toast.makeText(this, R.string.toast_limit_applied, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -614,13 +614,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun showConnectionsDialog() {
         val opts = arrayOf("1", "2", "4", "8", "16")
-        val current = Repo.getMaxConn(this).coerceAtMost(16)
+        val current = Repo.getMaxConn().coerceAtMost(16)
         var sel = opts.indexOfLast { it.toInt() <= current }.coerceAtLeast(0)
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.menu_connections)
             .setSingleChoiceItems(opts, sel) { _, which -> sel = which }
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                Repo.setMaxConn(this, opts[sel].toInt())
+                Repo.setMaxConn(opts[sel].toInt())
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -631,13 +631,13 @@ class MainActivity : AppCompatActivity() {
             Status.RUNNING -> {
                 t.userPaused = true                  // jeda eksplisit: jangan auto-resume nanti
                 Engine.stop(t.id, paused = true)
-                Repo.touch(this, force = true)
+                Repo.touch(force = true)
             }
             Status.DONE -> openSaved(t)
             else -> {                              // QUEUED / PAUSED / ERROR / CANCELED -> mulai/resume
                 t.status = Status.QUEUED
                 t.userPaused = false
-                Repo.touch(this, force = true)
+                Repo.touch(force = true)
                 DownloadService.start(this)
             }
         }
@@ -645,8 +645,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun onItemDelete(t: DownloadTask) {
         Engine.cancel(t.id)
-        t.partFile(this).delete()
-        Repo.remove(this, t.id)
+        t.partFile().delete()
+        Repo.remove(t.id)
     }
 
     @Suppress("DEPRECATION")

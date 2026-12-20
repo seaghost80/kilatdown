@@ -68,6 +68,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
-    // GPL-3.0-or-later (TeamNewPipe e.V.) — used unmodified via JitPack artifact
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
+    // Mesin unduh bersama (membawa NewPipeExtractor, GPL-3.0-or-later)
+    implementation(project(":core"))
 }
