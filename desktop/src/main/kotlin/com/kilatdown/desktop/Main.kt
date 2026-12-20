@@ -36,12 +36,13 @@ fun main(args: Array<String>) {
     Repo.addListener(segarkan)
     segarkan(synchronized(Repo) { Repo.tasks.toList() })
     Antrian.mulai()
+    Jembatan.mulai() // ekstensi browser -> KilatDown (127.0.0.1)
     // `KilatDown <url> [url…]`: tambahkan langsung (dipakai pintasan "Buka dengan" / skrip)
     args.filter { it.startsWith("http://") || it.startsWith("https://") }.takeIf { it.isNotEmpty() }?.let {
         val n = Aksi.tambah(it.joinToString("\n"), null)
         if (Aksi.lastBlocked > 0) k.pesan = Guard.MESSAGE else if (n > 0) k.pesan = "$n unduhan ditambahkan"
     }
-    Runtime.getRuntime().addShutdownHook(Thread { runCatching { Antrian.tutup() } })
+    Runtime.getRuntime().addShutdownHook(Thread { runCatching { Jembatan.henti(); Antrian.tutup() } })
 
     thread(isDaemon = true, name = "kilat-pembaruan") {
         // Sekali sehari, juga bila app dibiarkan menyala berhari-hari (cek pembaruan + hitungan pemakai)
@@ -61,7 +62,7 @@ fun main(args: Array<String>) {
         val adaTray = remember { isTraySupported }
         val ikon = painterResource("ikon.png")
 
-        fun keluar() { Antrian.tutup(); exitApplication() }
+        fun keluar() { Jembatan.henti(); Antrian.tutup(); exitApplication() }
 
         // Notifikasi selesai/gagal lewat tray (bila ada)
         DisposableEffect(Unit) {
@@ -72,6 +73,16 @@ fun main(args: Array<String>) {
                 )
             }
             onDispose { Antrian.onFinished = null }
+        }
+
+        // Unduhan kiriman ekstensi browser: kabari lewat tray + pesan di jendela
+        DisposableEffect(Unit) {
+            Jembatan.onDitambah = { n, nama ->
+                SwingUtilities.invokeLater { k.pesan = if (n == 1) "Dari browser: $nama" else "$n unduhan dari browser" }
+                if (adaTray) trayState.sendNotification(Notification("Unduhan dari browser",
+                    if (n == 1) nama else "$n unduhan ditambahkan", Notification.Type.Info))
+            }
+            onDispose { Jembatan.onDitambah = null }
         }
 
         if (adaTray) Tray(

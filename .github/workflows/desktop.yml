@@ -66,6 +66,7 @@ jobs:
           else
             cp $B/deb/*.deb "keluaran/kilatdown_${V}_amd64.deb"
             tar -C $B/app -czf "keluaran/KilatDown-$V-linux-x64.tar.gz" KilatDown
+            (cd ekstensi && zip -qr "$GITHUB_WORKSPACE/keluaran/KilatDown-ekstensi-$V.zip" . -x README.md)
           fi
           (cd keluaran && sha256sum * > "SHA256SUMS-$RUNNER_OS.txt")
           ls -la keluaran

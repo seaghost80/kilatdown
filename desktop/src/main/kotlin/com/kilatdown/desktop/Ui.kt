@@ -151,6 +151,7 @@ sealed class Dialog {
     object Koneksi : Dialog()
     object Kecepatan : Dialog()
     object Tentang : Dialog()
+    object Browser : Dialog()
     object Bersihkan : Dialog()
 }
 
@@ -185,7 +186,7 @@ object Aksi {
     lateinit var platform: DesktopPlatform
     var lastBlocked = 0
 
-    fun tambah(teks: String, kualitas: String?): Int {
+    fun tambah(teks: String, kualitas: String?, headers: String? = null, userAgent: String? = null, nama: String? = null): Int {
         val semua = teks.lines().map { it.trim() }
             .filter { it.startsWith("http://") || it.startsWith("https://") }.distinct()
         val (ditolak, baris) = semua.partition { Guard.isBlocked(it) }
@@ -195,7 +196,10 @@ object Aksi {
             .map { it.url }.toSet()
         var n = 0
         baris.forEach { u ->
-            if (u !in aktif) { Repo.add(DownloadTask(url = u, fileName = "", quality = kualitas)); n++ }
+            if (u !in aktif) {
+                Repo.add(DownloadTask(url = u, fileName = nama ?: "", quality = kualitas, headers = headers, userAgent = userAgent))
+                n++
+            }
         }
         if (n > 0) Antrian.kick()
         return n
@@ -277,6 +281,7 @@ fun LayarUtama(k: Keadaan) {
             Repo.setSpeedLimitKbps(it); Engine.Limiter.kbps = it; k.setelan++
         }
         Dialog.Tentang -> DialogTentang(k)
+        Dialog.Browser -> DialogBrowser(k)
         Dialog.Bersihkan -> DialogBersihkan(k)
         null -> {}
     }
@@ -330,6 +335,7 @@ private fun BilahAtas(k: Keadaan) {
                 MenuItem("Batas kecepatan…") { menu = false; k.dialog = Dialog.Kecepatan }
                 MenuItem("Jumlah koneksi…") { menu = false; k.dialog = Dialog.Koneksi }
                 MenuItem("Folder unduhan…") { menu = false; pilihFolder(k) }
+                MenuItem("Integrasi browser…") { menu = false; k.dialog = Dialog.Browser }
                 MenuItem("Buka folder unduhan") { menu = false; Sistem.tampilkanDiFolder(Aksi.platform.downloadRoot()) }
                 DropdownMenuItem(
                     text = { Text("Tema terang") },
@@ -682,6 +688,58 @@ private fun Info(label: String, nilai: String) {
         Text(label, Modifier.width(90.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(nilai, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }
+}
+
+@Composable
+private fun DialogBrowser(k: Keadaan) {
+    var aktif by remember { mutableStateOf(Jembatan.aktif) }
+    var status by remember { mutableStateOf(Jembatan.ringkasan()) }
+    val folderEkstensi = remember { runCatching { Ekstensi.siapkan(Pembaruan.versiSaatIni) }.getOrNull() }
+    AlertDialog(
+        onDismissRequest = { k.dialog = null },
+        title = { Text("Integrasi browser") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Dengan ekstensi KilatDown di Chrome, Edge, Brave, atau Firefox:\n" +
+                    "• unduhan dari browser otomatis diambil alih KilatDown,\n" +
+                    "• klik kanan tautan → \"Download dengan KilatDown\",\n" +
+                    "• tombol \"Download video\" melayang di atas video (YouTube & stream HLS)."
+                )
+                Text("Cara pasang (Chrome/Edge/Brave)", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "1. Buka chrome://extensions (Edge: edge://extensions)\n" +
+                    "2. Nyalakan \"Mode pengembang\" / \"Developer mode\"\n" +
+                    "3. Klik \"Muat yang belum dikemas\" / \"Load unpacked\", pilih folder ekstensi di bawah\n" +
+                    "Firefox: about:debugging → Firefox ini → Muat Pengaya Sementara → pilih manifest.json di folder itu."
+                )
+                if (folderEkstensi != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(folderEkstensi.absolutePath, Modifier.weight(1f), fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { Sistem.salin(folderEkstensi.absolutePath); k.pesan = "Jalur folder disalin" }) { Text("Salin") }
+                    TextButton(onClick = { Sistem.buka(folderEkstensi) }) { Text("Buka folder") }
+                } else Text("Folder ekstensi tidak tersedia di build ini.", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.error)
+                Text("Folder ini tetap sama setelah KilatDown diperbarui; ekstensi ikut versi baru saat browser dibuka ulang.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(aktif, onCheckedChange = {
+                        aktif = it; Jembatan.aktif = it; status = Jembatan.ringkasan()
+                    })
+                    Text("Terima unduhan dari browser")
+                }
+                Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { Sistem.salin("chrome://extensions"); k.pesan = "chrome://extensions disalin, tempel di bilah alamat" }) {
+                    Text("Salin chrome://extensions")
+                }
+                Button(onClick = { k.dialog = null }) { Text("OK") }
+            }
+        }
+    )
 }
 
 @Composable

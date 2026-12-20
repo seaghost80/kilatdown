@@ -8,7 +8,7 @@ plugins {
 }
 
 // Versi desktop terpisah dari versionName Android; tag rilisnya "desktop-vX.Y.Z".
-val versiDesktop = "0.7.1"
+val versiDesktop = "0.8.0"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -36,7 +36,19 @@ val tulisVersi by tasks.registering {
         f.parentFile.mkdirs(); f.writeText(versiDesktop)
     }
 }
-sourceSets.main { resources.srcDir(tulisVersi) }
+// Ekstensi browser (folder ekstensi/ di akar repo) ikut dibundel sebagai satu zip;
+// app mengekstraknya ke folder data supaya bisa dipasang lewat "Load unpacked".
+val bundelEkstensi by tasks.registering(Zip::class) {
+    from(rootProject.file("ekstensi")) { exclude("README.md") }
+    archiveFileName.set("kilatdown-ekstensi.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("generated/ekstensi"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+sourceSets.main {
+    resources.srcDir(tulisVersi)
+    resources.srcDir(bundelEkstensi.map { it.destinationDirectory })
+}
 
 compose.desktop {
     application {
@@ -53,8 +65,8 @@ compose.desktop {
             vendor = "Seaghost Creative"
             copyright = "© 2026 Seaghost Creative. GPL-3.0-or-later + syarat tambahan (NOTICE)."
             licenseFile.set(rootProject.file("LICENSE"))
-            // java.net.http tidak dipakai; modul yang dibutuhkan NewPipe/Rhino & TLS:
-            modules("java.naming", "java.net.http", "java.scripting", "jdk.crypto.ec", "java.sql", "jdk.unsupported")
+            // Modul yang dibutuhkan NewPipe/Rhino & TLS, plus jdk.httpserver untuk jembatan ekstensi browser:
+            modules("java.naming", "java.net.http", "java.scripting", "jdk.crypto.ec", "java.sql", "jdk.unsupported", "jdk.httpserver")
 
             windows {
                 iconFile.set(project.file("ikon/kilatdown.ico"))
