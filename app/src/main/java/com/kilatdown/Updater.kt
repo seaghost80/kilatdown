@@ -24,6 +24,7 @@ import java.net.URL
 object Updater {
     private const val API = "https://api.github.com/repos/seaghost80/kilatdown/releases?per_page=10"
     private const val PREFS = "kilatdown_pembaruan"
+    private const val STATS = "https://aplikasi.seaghostcreative.com/unduh/kilatdown-versi.json"
     private const val CHECK_INTERVAL_MS = 24L * 3600 * 1000
 
     data class Info(
@@ -78,12 +79,29 @@ object Updater {
 
     /** Panggil dari thread latar. Menyimpan hasil; return info terbaru (bisa sama dengan versi terpasang). */
     fun check(ctx: Context): Info? {
+        countUsage(ctx)
         val info = fetchLatest(ctx)
         prefs(ctx).edit().apply {
             putLong("lastCheck", System.currentTimeMillis())
             if (info != null) putString("info", info.toJson())
         }.apply()
         return info
+    }
+
+    /**
+     * Hitungan pemakai anonim (paling sering sekali sehari, ikut jadwal cek pembaruan): mengirim versionCode dan
+     * ID acak 32 heksa yang dibuat sekali per pemasangan. Tidak ada nama, akun, atau daftar unduhan yang dikirim.
+     * Dibaca di halaman statistik aplikasi.seaghostcreative.com. Gagal diam-diam: tak memengaruhi app.
+     */
+    private fun countUsage(ctx: Context) = runCatching {
+        val p = prefs(ctx)
+        val id = p.getString("idPasang", null) ?: java.util.UUID.randomUUID().toString().replace("-", "")
+            .also { p.edit().putString("idPasang", it).apply() }
+        val code = ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode
+        val conn = (URL("$STATS?v=$code&id=$id").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000; readTimeout = 10_000
+        }
+        try { conn.responseCode } finally { conn.disconnect() }
     }
 
     private fun fetchLatest(ctx: Context): Info? {

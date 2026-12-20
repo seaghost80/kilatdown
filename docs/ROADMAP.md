@@ -85,5 +85,10 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 ## v0.6.3 "Tema gelap bawaan" — teruji emulator API 34
 - Tema gelap jadi bawaan, tidak lagi mengikuti sistem; "Tema terang" bercentang di menu ⋮, tersimpan (`Repo.isLightTheme`). Bukti: sistem mode terang → app tetap gelap; centang → terang; lepas → gelap.
 
+## v0.6.4 "Hitungan pemakai"
+- Hitungan pemakai anonim: sekali sehari (ikut jadwal cek pembaruan) `GET aplikasi.seaghostcreative.com/unduh/kilatdown-versi.json?v=<versionCode>&id=<32 heksa acak per pemasangan>`. Tanpa data pribadi; ikut saklar `UPDATE_CHECK`. Dibaca di halaman admin pusat aplikasi (tabel `pakai`, app `kilatdown`).
+- Tersedia juga di aplikasi.seaghostcreative.com.
+- Perbaikan: ukuran unduhan ("20.6 MB / 336.0 MB") terpotong oleh teks kecepatan saat berjalan; kecepatan dan sisa waktu kini di baris status ("Mengunduh · 1.3 MB/s · sisa 3:10"), ukuran selalu utuh.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.
