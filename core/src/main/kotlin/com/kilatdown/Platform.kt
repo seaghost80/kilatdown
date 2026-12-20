@@ -31,6 +31,9 @@ interface Platform {
      */
     fun store(displayName: String, category: String, mime: String, source: File): String
 
+    /** Nama akhir berkas yang tersimpan bila platform menggantinya sendiri (Android MediaStore: "x (1).zip"). */
+    fun storedName(saved: String): String? = null
+
     /** Penggabung cadangan bila Mp4Merger menolak (Android: MediaMuxer; desktop: ffmpeg bila ada). */
     fun mux(video: File, audio: File, outDir: File, baseName: String): MuxResult
 

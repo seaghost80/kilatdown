@@ -613,7 +613,10 @@ object Engine {
             it.sha256 = computeSha(source) ?: it.sha256
             if (it.fileName == displayName) it.fileName = target // tampilkan nama sebenarnya, mis. "x (1).zip"
         }
-        return P.store(target, categoryFor(target), guessMime(target), source)
+        val saved = P.store(target, categoryFor(target), guessMime(target), source)
+        if (task != null && task.fileName == target) runCatching { P.storedName(saved) }.getOrNull()
+            ?.takeIf { it.isNotBlank() }?.let { task.fileName = it }
+        return saved
     }
 
     /** Pindahkan part file ke Downloads publik + folder kategori otomatis. */

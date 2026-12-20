@@ -53,6 +53,10 @@ class AndroidPlatform(private val ctx: Context) : Platform {
         return uri.toString()
     }
 
+    override fun storedName(saved: String): String? =
+        ctx.contentResolver.query(android.net.Uri.parse(saved), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+
     override fun mux(video: File, audio: File, outDir: File, baseName: String): MuxResult =
         Mux.merge(video, audio, outDir, baseName).let { MuxResult(it.outFile, it.container) }
 
