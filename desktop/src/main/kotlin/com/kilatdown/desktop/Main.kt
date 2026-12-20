@@ -44,8 +44,12 @@ fun main(args: Array<String>) {
     Runtime.getRuntime().addShutdownHook(Thread { runCatching { Antrian.tutup() } })
 
     thread(isDaemon = true, name = "kilat-pembaruan") {
-        runCatching { if (Pembaruan.perluCek()) Pembaruan.cek()?.let { SwingUtilities.invokeLater { k.pembaruan = it } } }
-            .onFailure { platform.log('W', "cek pembaruan gagal", it) }
+        // Sekali sehari, juga bila app dibiarkan menyala berhari-hari (cek pembaruan + hitungan pemakai)
+        while (true) {
+            runCatching { if (Pembaruan.perluCek()) Pembaruan.cek()?.let { SwingUtilities.invokeLater { k.pembaruan = it } } }
+                .onFailure { platform.log('W', "cek pembaruan gagal", it) }
+            Thread.sleep(3 * 3600_000L)
+        }
     }
 
     val ditawarkan = mutableSetOf<String>()

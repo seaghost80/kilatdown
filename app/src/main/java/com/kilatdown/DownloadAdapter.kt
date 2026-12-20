@@ -21,7 +21,8 @@ class DownloadAdapter(
     private val onDelete: (DownloadTask) -> Unit,
     private val onSchedule: (DownloadTask) -> Unit,
     private val onDetails: (DownloadTask) -> Unit,
-    private val onCopyUrl: (DownloadTask) -> Unit
+    private val onCopyUrl: (DownloadTask) -> Unit,
+    private val onOpenFolder: (DownloadTask) -> Unit
 ) : RecyclerView.Adapter<DownloadAdapter.VH>() {
 
     private var items: List<DownloadTask> = emptyList()
@@ -45,6 +46,7 @@ class DownloadAdapter(
         val progress: LinearProgressIndicator = v.findViewById(R.id.progress)
         val btnMain: MaterialButton = v.findViewById(R.id.btnMain)
         val btnMore: MaterialButton = v.findViewById(R.id.btnMore)
+        val btnFolder: MaterialButton = v.findViewById(R.id.btnFolder)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
@@ -123,6 +125,10 @@ class DownloadAdapter(
         holder.btnMain.setIconResource(icon)
         holder.btnMain.contentDescription = ctx.getString(label)
         holder.btnMain.setOnClickListener { onMain(t) }
+
+        // Selesai: tombol folder di samping tombol Buka, langsung ke folder kategori berkasnya
+        holder.btnFolder.visibility = if (t.status == Status.DONE) View.VISIBLE else View.GONE
+        holder.btnFolder.setOnClickListener { onOpenFolder(t) }
 
         holder.btnMore.setOnClickListener { v ->
             PopupMenu(v.context, v).apply {

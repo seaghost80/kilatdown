@@ -112,5 +112,10 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 | Windows .msi (GitHub Actions, Windows Server 2025, `uji-windows.yml`) | ✔ terpasang tanpa admin + pintasan menu Start; unduh APK 4 MB hash identik; Layar Rumah ditolak; tampilan benar (screenshot) |
 | Windows di laptop sungguhan | ⏳ belum (laptop offline) |
 
+## Desktop 0.7.1 + Android 0.6.5 (20 Des 2026)
+- Desktop: hitungan pemakai anonim sekali sehari ke `aplikasi.seaghostcreative.com/unduh/kilatdown-{windows|linux}-versi.json?v=<0.7.1→701>&id=<32 heksa>` → D1 `pakai` app `kilatdown-windows`/`kilatdown-linux`. Terbukti: ping dari app tercatat (baris uji lalu dihapus). Cek pembaruan diulang tiap 3 jam (berlaku bila sudah >20 jam).
+- Android: tombol **Buka folder** (ikon map) di samping Buka pada unduhan selesai → app File langsung di `Download/KilatDown/<kategori>`; cadangan daftar Unduhan sistem. Teruji emulator (DocumentsUI FilesActivity "Arsip"). Jebakan: jangan beri FLAG_GRANT_READ_URI_PERMISSION untuk URI penyedia penyimpanan (SecurityException → diam-diam jatuh ke cadangan).
+- Android 0.6.5 juga membawa perbaikan core dari desktop 0.7.0 (pembatas kecepatan, nama "(1)", W1=Senin).
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

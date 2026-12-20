@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
 
         list = findViewById(R.id.list)
         empty = findViewById(R.id.empty)
-        adapter = DownloadAdapter(::onItemMain, ::confirmDelete, ::showScheduleDialog, ::showTaskSettingsDialog, ::copyUrl)
+        adapter = DownloadAdapter(::onItemMain, ::confirmDelete, ::showScheduleDialog, ::showTaskSettingsDialog, ::copyUrl, ::openFolder)
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
         list.itemAnimator = null // daftar disegarkan tiap detik; animasi bikin berkedip
@@ -647,6 +647,22 @@ class MainActivity : AppCompatActivity() {
         Engine.cancel(t.id)
         t.partFile().delete()
         Repo.remove(t.id)
+    }
+
+    /** Buka folder kategori berkas (Download/KilatDown/<kategori>) di app File; cadangan: daftar Unduhan sistem. */
+    private fun openFolder(t: DownloadTask) {
+        val cat = categoryFor(t.fileName)
+        val uri = android.provider.DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents", "primary:Download/KilatDown/$cat")
+        val coba = listOf(
+            // tanpa FLAG_GRANT_READ_URI_PERMISSION: URI milik penyedia penyimpanan, bukan app ini (SecurityException)
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, android.provider.DocumentsContract.Document.MIME_TYPE_DIR),
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+        )
+        for (i in coba) {
+            try { startActivity(i); return } catch (_: ActivityNotFoundException) {} catch (_: SecurityException) {}
+        }
+        Toast.makeText(this, "Buka app File: Download/KilatDown/$cat", Toast.LENGTH_LONG).show()
     }
 
     @Suppress("DEPRECATION")

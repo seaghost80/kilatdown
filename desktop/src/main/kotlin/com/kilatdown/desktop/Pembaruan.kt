@@ -10,7 +10,8 @@ import java.net.URL
 
 /**
  * Cek rilis desktop baru di GitHub sekali sehari. Hanya rilis bertag "desktop-v…" yang punya
- * berkas untuk OS ini (.msi Windows, .deb/.tar.gz Linux) yang ditawarkan. Tidak ada data yang dikirim.
+ * berkas untuk OS ini (.msi Windows, .deb/.tar.gz Linux) yang ditawarkan.
+ * Ikut jadwal itu, satu hitungan pemakai anonim dikirim (lihat [hitungPemakai]).
  */
 object Pembaruan {
     private const val API = "https://api.github.com/repos/seaghost80/kilatdown/releases?per_page=20"
@@ -26,8 +27,32 @@ object Pembaruan {
 
     fun perluCek(): Boolean = System.currentTimeMillis() - prefs.getString("terakhir", "0")!!.toLong() > 20 * 3600_000L
 
+    /** Angka versi untuk statistik: 0.7.1 -> 701 (setara versionCode Android). */
+    val kodeVersi: Int by lazy {
+        val p = versiSaatIni.split('.', '-').map { it.toIntOrNull() ?: 0 }
+        p.getOrElse(0) { 0 } * 10000 + p.getOrElse(1) { 0 } * 100 + p.getOrElse(2) { 0 }
+    }
+
+    /**
+     * Hitungan pemakai anonim, sama seperti versi Android: versi app + ID acak 32 heksa yang dibuat sekali per
+     * pemasangan, ke aplikasi.seaghostcreative.com (dicatat terpisah per OS: kilatdown-windows / kilatdown-linux).
+     * Tidak ada nama, akun, alamat, atau daftar unduhan yang dikirim. Gagal diam-diam.
+     */
+    fun hitungPemakai() = runCatching {
+        val id = prefs.getString("idPasang", null)
+            ?: java.util.UUID.randomUUID().toString().replace("-", "").also { prefs.putString("idPasang", it) }
+        val os = if (Folder.isWindows) "windows" else "linux"
+        val c = (URL("https://aplikasi.seaghostcreative.com/unduh/kilatdown-$os-versi.json?v=$kodeVersi&id=$id")
+            .openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000; readTimeout = 10_000
+            setRequestProperty("User-Agent", "KilatDown-desktop/$versiSaatIni")
+        }
+        try { c.responseCode } finally { c.disconnect() }
+    }
+
     /** null bila tak ada yang lebih baru atau versi itu sudah ditolak pengguna. */
     fun cek(): Info? {
+        hitungPemakai()
         val info = ambil() ?: return null
         prefs.putString("terakhir", System.currentTimeMillis().toString())
         if (!lebihBaru(info.versi, versiSaatIni)) return null

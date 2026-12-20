@@ -39,6 +39,7 @@
     <string name="act_schedule">Jadwalkan…</string>
     <string name="act_properties">Properti…</string>
     <string name="act_copy_url">Salin URL</string>
+    <string name="act_open_folder">Buka folder</string>
     <string name="act_retry">Coba lagi</string>
     <string name="f_all">Semua</string>
     <string name="f_active">Berjalan</string>

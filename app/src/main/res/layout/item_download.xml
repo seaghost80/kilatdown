@@ -108,6 +108,16 @@
         tools:icon="@drawable/ic_pause" />
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnFolder"
+        style="@style/Widget.Material3.Button.IconButton"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:contentDescription="@string/act_open_folder"
+        android:visibility="gone"
+        app:icon="@drawable/ic_folder"
+        app:iconTint="?attr/colorOnSurfaceVariant" />
+
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btnMore"
         style="@style/Widget.Material3.Button.IconButton"
         android:layout_width="48dp"
