@@ -5,20 +5,32 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag rilis desktop"
+        description: "Tag rilis desktop (diabaikan bila run_id diisi)"
         default: "desktop-v0.7.0"
+      run_id:
+        description: "ID run workflow Desktop: uji .msi dari artifact-nya (sebelum dirilis)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   uji:
     runs-on: windows-latest
     steps:
-      - name: Unduh .msi dari rilis
+      - name: Unduh .msi (rilis atau artifact)
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -p "*.msi" -p "SHA256SUMS-Windows.txt"
+        run: |
+          if [ -n "${{ inputs.run_id }}" ]; then
+            gh run download "${{ inputs.run_id }}" -R "${{ github.repository }}" -n kilatdown-Windows
+          else
+            gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -p "*.msi" -p "SHA256SUMS-Windows.txt"
+          fi
+          ls -la
       - name: Pasang (tanpa admin, diam)
         shell: pwsh
         run: |
@@ -54,6 +66,29 @@ jobs:
           $tasks = Get-Content "$env:APPDATA\KilatDown\kilatdown_tasks.properties" -Raw
           if ($tasks -match "layarrumah") { "GAGAL: URL Layar Rumah masuk daftar"; exit 1 }
           "LULUS: unduhan Windows utuh, Layar Rumah ditolak"
+      - name: Uji jembatan ekstensi browser (desktop 0.8.0+)
+        shell: pwsh
+        run: |
+          $u = "http://127.0.0.1:47127"
+          function Kode($argz) { $o = & curl.exe -s -o resp.txt -w "%{http_code}" @argz; "$o $(Get-Content resp.txt -Raw)" }
+          $ext = "Origin: chrome-extension://ujikilatdown"
+          $r = Kode @("-X","POST","-H",$ext,"$u/ping"); "ping ekstensi: $r"
+          if (-not $r.StartsWith("200") -or $r -notmatch "KilatDown") { "GAGAL: jembatan tidak menjawab"; exit 1 }
+          $r = Kode @("-X","POST","$u/ping"); "tanpa Origin: $r"
+          if (-not $r.StartsWith("403")) { "GAGAL: permintaan tanpa Origin diterima"; exit 1 }
+          $r = Kode @("-X","POST","-H","Origin: https://situs-jahat.example","-H","Content-Type: application/json","--data-binary","{}","$u/tambah"); "Origin web: $r"
+          if (-not $r.StartsWith("403")) { "GAGAL: Origin situs web diterima"; exit 1 }
+          '{"urls":["https://layarrumah.stream/stream/abc/langsung"]}' | Out-File -Encoding ascii blok.json
+          $r = Kode @("-X","POST","-H",$ext,"-H","Content-Type: application/json","--data-binary","@blok.json","$u/tambah"); "Layar Rumah: $r"
+          if ($r -notmatch '"ditolak":1') { "GAGAL: Guard tidak menolak lewat jembatan"; exit 1 }
+          '{"urls":["https://raw.githubusercontent.com/seaghost80/kilatdown/54d967c0740153e103eaa0c37d7e16d1fc78c92e/docs/img/logo.svg"],"nama":"logo-uji-jembatan.svg","referer":"https://github.com/"}' | Out-File -Encoding ascii tambah.json
+          $r = Kode @("-X","POST","-H",$ext,"-H","Content-Type: application/json","--data-binary","@tambah.json","$u/tambah"); "tambah: $r"
+          if ($r -notmatch '"ditambah":1') { "GAGAL: unduhan dari ekstensi tidak ditambahkan"; exit 1 }
+          Start-Sleep -Seconds 20
+          $f = Get-ChildItem "$env:USERPROFILE\Downloads\KilatDown" -Recurse -Filter "logo-uji-jembatan*.svg" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $f) { Get-Content "$env:LOCALAPPDATA\KilatDown\kilatdown.log" -Tail 20; "GAGAL: berkas dari jembatan tidak tersimpan"; exit 1 }
+          "tersimpan: $($f.FullName) ($($f.Length) byte)"
+          "LULUS: jembatan browser di Windows (Origin dicek, Guard aktif, unduhan tersimpan)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
