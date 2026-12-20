@@ -1,0 +1,63 @@
+# Uji asap .msi KilatDown di Windows (manual): pasang tanpa admin, jalankan dengan URL, cek hasil unduhan.
+name: Uji Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag rilis desktop"
+        default: "desktop-v0.7.0"
+
+permissions:
+  contents: read
+
+jobs:
+  uji:
+    runs-on: windows-latest
+    steps:
+      - name: Unduh .msi dari rilis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -p "*.msi" -p "SHA256SUMS-Windows.txt"
+      - name: Pasang (tanpa admin, diam)
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem *.msi).FullName
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /l*v pasang.log" -Wait -PassThru
+          "msiexec exit: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { Get-Content pasang.log -Tail 40; exit 1 }
+          $exe = Get-ChildItem -Recurse -Filter KilatDown.exe -Path $env:LOCALAPPDATA, $env:ProgramFiles -ErrorAction SilentlyContinue | Select-Object -First 1
+          "exe: $($exe.FullName)"
+          "EXE=$($exe.FullName)" | Out-File -Append $env:GITHUB_ENV
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *KilatDown* | Select-Object FullName
+      - name: Jalankan dengan URL uji
+        shell: pwsh
+        run: |
+          $url = "https://github.com/seaghost80/kilatdown/releases/download/v0.6.4/KilatDown-v0.6.4.apk"
+          $blok = "https://layarrumah.stream/stream/abc/langsung"
+          Start-Process $env:EXE -ArgumentList $url, $blok
+          Start-Sleep -Seconds 75
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\layar.png")
+          "--- log app ---"
+          Get-Content "$env:LOCALAPPDATA\KilatDown\kilatdown.log" -ErrorAction SilentlyContinue | Select-Object -Last 30
+          "--- folder unduhan ---"
+          Get-ChildItem "$env:USERPROFILE\Downloads\KilatDown" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length
+          $f = Get-ChildItem "$env:USERPROFILE\Downloads\KilatDown\Aplikasi\*.apk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $f) { "GAGAL: berkas uji tidak tersimpan"; exit 1 }
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          "sha256 $h"
+          if (-not $h.StartsWith("38800f159c5d")) { "GAGAL: hash beda"; exit 1 }
+          $tasks = Get-Content "$env:APPDATA\KilatDown\kilatdown_tasks.properties" -Raw
+          if ($tasks -match "layarrumah") { "GAGAL: URL Layar Rumah masuk daftar"; exit 1 }
+          "LULUS: unduhan Windows utuh, Layar Rumah ditolak"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uji-windows
+          path: |
+            layar.png
+            pasang.log
