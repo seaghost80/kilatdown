@@ -9,6 +9,6 @@ KilatDown pertama untuk **Windows dan Linux**, memakai mesin unduh yang sama den
 - Ubuntu/Debian: `kilatdown_0.7.0_amd64.deb` → `sudo apt install ./kilatdown_0.7.0_amd64.deb`
 - Linux lain: `KilatDown-0.7.0-linux-x64.tar.gz`, jalankan `KilatDown/bin/KilatDown`
 
-Cocokkan hash berkas dengan `SHA256SUMS-*.txt`. Versi ini sudah diuji di Linux; versi Windows baru diuji lewat pembangunan otomatis. Laporkan masalah di Issues.
+Cocokkan hash berkas dengan `SHA256SUMS-*.txt`. Diuji di Linux (Ubuntu) dan Windows (Windows Server 2025 di GitHub Actions: pasang, unduh, cek hash). Laporkan masalah di Issues.
 
 © 2026 Seaghost Creative · GPL-3.0-or-later dengan syarat tambahan (lihat NOTICE).

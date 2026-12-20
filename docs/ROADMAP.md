@@ -94,10 +94,11 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 - **Mesin dipecah jadi modul `core`** (JVM murni): `Engine`, HLS, `YouTubeBridge`, `Mp4Merger`, `Guard`, `Model`, `Repo` kini dipakai Android (`:app`) dan desktop (`:desktop`). Bagian yang beda per OS lewat antarmuka `Platform` (`AndroidPlatform`: MediaStore/SharedPreferences/MediaMuxer; `DesktopPlatform`: folder Unduhan/berkas .properties/ffmpeg opsional).
 - **Aplikasi desktop** (Compose Multiplatform): tampilan navy+neon ala Android (chip filter, baris berikon, progres, kecepatan · sisa waktu), dialog Tambah (multi-URL + kualitas, papan klip otomatis terisi), tawaran tautan papan klip saat jendela difokus, Properti (jadwal, ulang harian/mingguan, header, User-Agent), menu (lanjut/jeda semua, batas kecepatan, koneksi, folder unduhan, tema terang, IPv4, bersihkan, Tentang), ikon tray + notifikasi selesai/gagal, tutup jendela saat mengunduh = tetap jalan di tray. `KilatDown <url>` dari baris perintah menambah unduhan. Banner pembaruan dari rilis GitHub bertag `desktop-v…` (membuka unduhan di peramban; tanpa hitungan pemakai).
 - YouTube di desktop: tanpa ffmpeg memilih pasangan MP4 (H.264+AAC) agar `Mp4Merger` bisa menggabung; dengan ffmpeg di PATH, pasangan WebM ikut digabung (`-c copy`).
+- **Tayang** 20 Des: rilis GitHub `desktop-v0.7.0` dan aplikasi.seaghostcreative.com/kilatdown/ (tombol Windows & Linux).
 - **Paket**: `.msi` + zip portabel (Windows), `.deb` + tar.gz (Linux), runtime Java ikut dibundel (±58 MB). Dibangun GitHub Actions (`.github/workflows/desktop.yml`) saat tag `desktop-vX.Y.Z` didorong; .deb dibangun di Ubuntu 22.04 supaya dependensinya juga cocok untuk 24.04.
 - **Perbaikan di core (ikut Android)**: pembatas kecepatan bocor ±3,5x dengan 8 koneksi (jendela direset tiap detik + tidur dibatasi 400 ms) → ember token terjadwal, kini tepat di batas; nama tersimpan "x (1).zip" kini tampil di daftar (dulu tetap "x.zip"); aturan ulang mingguan "W1" jatuh di hari Minggu padahal dialog bilang Senin → `Jadwal.computeNext` bersama (1=Sen..7=Min).
 
-### Matriks uji desktop 0.7.0 (Linux, layar virtual Xvfb; Windows hanya lewat CI)
+### Matriks uji desktop 0.7.0 (Linux di layar virtual Xvfb; Windows di mesin GitHub Actions)
 | Uji | Hasil |
 |---|---|
 | `:core:test` (pembatas 8 koneksi, jadwal W1/W7, penjaga Layar Rumah) | ✔ 3/3 |
@@ -108,7 +109,8 @@ Segmentasi paralel 1–16 koneksi · resume per segmen + validasi ETag/Last-Modi
 | Jeda → Lanjut → app dimatikan saat mengunduh → dibuka lagi | ✔ lanjut otomatis, hash utuh, folder sementara bersih |
 | Paket .deb + folder portabel (jpackage) | ✔ terbangun, biner jalan |
 | Android sesudah refactor (emulator API 34): unduh 30 MB via ADD_URL | ✔ tersimpan MediaStore, hash identik |
-| Windows .msi | ⏳ belum diuji di mesin Windows |
+| Windows .msi (GitHub Actions, Windows Server 2025, `uji-windows.yml`) | ✔ terpasang tanpa admin + pintasan menu Start; unduh APK 4 MB hash identik; Layar Rumah ditolak; tampilan benar (screenshot) |
+| Windows di laptop sungguhan | ⏳ belum (laptop offline) |
 
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.
