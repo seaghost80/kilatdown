@@ -106,17 +106,68 @@ class TorrentTest {
         assertTrue(err!!.contains("multi-berkas"), "pesan: $err")
     }
 
-    @Test fun magnetTanpaTrackerDitolakJujur() {
-        // magnet dengan tr= kini didukung (BEP 9); tanpa tracker butuh DHT -> pesan jujur
-        Kilat.platform = TestPlatform(tempDir("magnet"))
-        val task = DownloadTask(url = "magnet:?xt=urn:btih:" + "a".repeat(40), fileName = "")
-        val latch = CountDownLatch(1)
-        var err: String? = null
-        Engine.start(task, 1) { t ->
-            if (t.status == Status.ERROR) { err = t.error; latch.countDown() }
+    @Test fun magnetTanpaTrackerGagalJujurTanpaDht() {
+        // bootstrap DHT mati (offline): ERROR jujur dengan pesan jelas, bukan hang
+        Kilat.platform = TestPlatform(tempDir("magnet-nodht"))
+        val old = Dht.bootstrapHosts
+        try {
+            Dht.bootstrapHosts = listOf("127.0.0.1:1") // port mati
+            val task = DownloadTask(url = "magnet:?xt=urn:btih:" + "a".repeat(40), fileName = "")
+            val latch = CountDownLatch(1)
+            var err: String? = null
+            Engine.start(task, 1) { t ->
+                if (t.status == Status.ERROR) { err = t.error; latch.countDown() }
+            }
+            assertTrue(latch.await(30, TimeUnit.SECONDS), "task magnet tanpa DHT hidup harus ERROR")
+            assertTrue(err!!.contains("DHT tidak menemukan peer"), "pesan: $err")
+        } finally {
+            Dht.bootstrapHosts = old
         }
-        assertTrue(latch.await(15, TimeUnit.SECONDS), "task magnet tanpa tracker harus ERROR")
-        assertTrue(err!!.contains("DHT belum didukung"), "pesan: $err")
+    }
+
+    @Test fun dhtGetPeersDariNodePalsu() {
+        val node = FakeDhtNode("127.0.0.1", 6881)
+        val old = Dht.bootstrapHosts
+        try {
+            Dht.bootstrapHosts = listOf("127.0.0.1:${node.port}")
+            val peers = Dht.getPeers(ByteArray(20) { 7 }, Tracker.newPeerId(), AtomicBoolean(false))
+            assertEquals(1, peers.size)
+            assertEquals("127.0.0.1", peers[0].host)
+            assertEquals(6881, peers[0].port)
+            assertEquals(1, node.queries.get(), "satu get_peers cukup saat peer ditemukan")
+        } finally {
+            Dht.bootstrapHosts = old
+            node.close()
+        }
+    }
+
+    @Test fun magnetTanpaTrackerEndToEndLewatDht() {
+        val dir = tempDir("magnet-dht")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val fx = fixture()
+        val metadata = benc(fx.infoMap)
+        val seeder = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash, metadata = metadata)
+        val node = FakeDhtNode("127.0.0.1", seeder.port)
+        val old = Dht.bootstrapHosts
+        try {
+            Dht.bootstrapHosts = listOf("127.0.0.1:${node.port}")
+            val hex = fx.infoHash.joinToString("") { "%02x".format(it) }
+            val task = DownloadTask(url = "magnet:?xt=urn:btih:$hex&dn=tes.bin", fileName = "")
+            val latch = CountDownLatch(1)
+            Engine.start(task, 2) { t ->
+                if (t.status == Status.DONE || t.status == Status.ERROR) latch.countDown()
+            }
+            assertTrue(latch.await(60, TimeUnit.SECONDS), "status=${task.status} err=${task.error}")
+            assertEquals(Status.DONE, task.status, task.error)
+            assertContentEquals(fx.content, File(task.savedPath!!).readBytes())
+            assertTrue(seeder.sawExtBit, "klien harus memasang bit ekstensi BEP 10")
+            assertTrue(node.queries.get() >= 1, "DHT harus benar-benar ditanya")
+        } finally {
+            Dht.bootstrapHosts = old
+            node.close()
+            seeder.close()
+        }
     }
 
     @Test fun trackerHttpMemberiPeerKompak() {
@@ -507,6 +558,51 @@ private class FakeTracker(val peers: List<Pair<String, Int>>) : AutoCloseable {
 }
 
 // ---------- seeder peer BEP 3 palsu ----------
+
+/** Node DHT palsu (BEP 5 / KRPC atas UDP): menjawab get_peers dengan satu peer tetap. */
+private class FakeDhtNode(private val peerHost: String, private val peerPort: Int) : AutoCloseable {
+    val sock = DatagramSocket(0)
+    val port: Int get() = sock.localPort
+    val queries = java.util.concurrent.atomic.AtomicInteger(0)
+
+    @Volatile private var stop = false
+    private val worker = thread(isDaemon = true) {
+        val buf = ByteArray(8192)
+        while (!stop) {
+            try {
+                sock.soTimeout = 300
+                val p = DatagramPacket(buf, buf.size)
+                sock.receive(p)
+                queries.incrementAndGet()
+                @Suppress("UNCHECKED_CAST")
+                val d = Bencode.decode(p.data.copyOf(p.length)) as? Map<String, Any?> ?: continue
+                if ((d["y"] as? ByteArray)?.toString(Charsets.ISO_8859_1) != "q") continue
+                if ((d["q"] as? ByteArray)?.toString(Charsets.ISO_8859_1) != "get_peers") continue
+                val txn = d["t"] as? ByteArray ?: continue
+                val ip = peerHost.split(".").map { it.toInt().toByte() }.toByteArray()
+                val peer6 = ip + byteArrayOf(((peerPort shr 8) and 0xFF).toByte(), (peerPort and 0xFF).toByte())
+                val resp = benc(
+                    mapOf(
+                        "t" to txn,
+                        "y" to "r".toByteArray(),
+                        "r" to mapOf(
+                            "id" to ByteArray(20) { (it + 3).toByte() },
+                            "token" to "tok".toByteArray(),
+                            "values" to listOf(peer6)
+                        )
+                    )
+                )
+                sock.send(DatagramPacket(resp, resp.size, p.address, p.port))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    override fun close() {
+        stop = true
+        runCatching { sock.close() }
+    }
+}
 
 private class FakeSeeder(
     private val content: ByteArray,

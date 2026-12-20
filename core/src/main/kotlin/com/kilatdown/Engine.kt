@@ -1114,10 +1114,8 @@ object Engine {
             // === jalur magnet (BEP 9): announce ke tracker tr=, lalu ambil dict info
             // dari peer lewat metadata exchange — tanpa berkas .torrent. ===
             val m = Magnet.parse(url)
-            if (m.trackers.isEmpty()) {
-                throw RuntimeException("Magnet tanpa tracker tr= — DHT belum didukung di versi ini")
-            }
-            val peers0 = announcePeers(m.trackers, m.infoHash, peerId, 0L, 0L, "started")
+            // tanpa tr= -> DHT (BEP 5) satu-satunya sumber peer; dengan tr= -> DHT fallback
+            val peers0 = collectPeers(m.trackers, null, m.infoHash, peerId, job.cancel, "started")
             info = TorrentClient.fetchMetadata(peers0, m.infoHash, peerId, job.cancel)
             announceUrls = m.trackers
         } else {
@@ -1208,7 +1206,7 @@ object Engine {
         try {
             TorrentClient.download(
                 info = info,
-                peers = announcePeers(announceUrls, info.infoHash, peerId, doneBytes, info.totalLength - doneBytes, "started"),
+                peers = collectPeers(announceUrls, info, info.infoHash, peerId, job.cancel, "started"),
                 part = part,
                 done = done,
                 maxConn = maxConn,
@@ -1216,7 +1214,7 @@ object Engine {
                 speed = speed,
                 peerId = peerId,
                 progress = progress,
-                refillPeers = { announcePeers(announceUrls, info.infoHash, peerId, progress.get(), info.totalLength - progress.get(), "") },
+                refillPeers = { collectPeers(announceUrls, info, info.infoHash, peerId, job.cancel, "") },
                 onPieceDone = { task.torrentDone = TorrentClient.encodeDone(it) }
             )
         } finally {
@@ -1242,6 +1240,19 @@ object Engine {
         task.status = Status.DONE
         task.speedBps = 0.0
         onChange(task)
+    }
+
+    /** Peer dari tracker; DHT (BEP 5) sebagai fallback saat tracker kosong/mati
+     *  atau magnet tanpa tr=. Seed DHT: bootstrap publik + kunci `nodes` torrent. */
+    private fun collectPeers(
+        urls: List<String>, info: TorrentInfo?, infoHash: ByteArray, peerId: ByteArray,
+        cancel: AtomicBoolean, event: String
+    ): List<Peer> {
+        if (urls.isNotEmpty()) {
+            val fromTrackers = runCatching { announcePeers(urls, infoHash, peerId, 0L, 0L, event) }.getOrNull()
+            if (!fromTrackers.isNullOrEmpty()) return fromTrackers
+        }
+        return Dht.getPeers(infoHash, peerId, cancel, seedNodes = info?.seedNodes ?: emptyList())
     }
 
     /** Announce ke semua tracker sampai dapat peer; lempar bila semuanya gagal/kosong.

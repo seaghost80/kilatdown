@@ -181,7 +181,9 @@ class TorrentInfo private constructor(
     val pieceHashes: List<ByteArray>,
     val infoHash: ByteArray,
     val announceUrls: List<String>,
-    val singleFile: Boolean
+    val singleFile: Boolean,
+    /** Kunci `nodes` torrent tanpa tracker (BEP 5): node DHT ber-IP known untuk seed. */
+    val seedNodes: List<Peer> = emptyList()
 ) {
     val nPieces: Int get() = pieceHashes.size
 
@@ -205,7 +207,15 @@ class TorrentInfo private constructor(
                     }
                 }
             }
-            return fromInfo(info, infoHash, urls)
+            // torrent tanpa tracker: kunci `nodes` = daftar [host, port] node DHT (BEP 5)
+            val seedNodes = (root["nodes"] as? List<*>)?.mapNotNull { e ->
+                @Suppress("UNCHECKED_CAST")
+                val pair = e as? List<*>
+                val host = (pair?.get(0) as? ByteArray)?.toString(Charsets.UTF_8)?.trim()
+                val port = (pair?.get(1) as? Long)?.toInt()
+                if (!host.isNullOrBlank() && port != null && port in 1..65535) Peer(host, port) else null
+            } ?: emptyList()
+            return fromInfo(info, infoHash, urls, seedNodes)
         }
 
         /** Bangun dari dict `info` polos (metadata BEP 9 — jalur magnet). announce
@@ -221,7 +231,10 @@ class TorrentInfo private constructor(
             return fromInfo(info, infoHash, announceUrls)
         }
 
-        private fun fromInfo(info: Map<String, Any?>, infoHash: ByteArray, urls: List<String>): TorrentInfo {
+        private fun fromInfo(
+            info: Map<String, Any?>, infoHash: ByteArray, urls: List<String>,
+            seedNodes: List<Peer> = emptyList()
+        ): TorrentInfo {
             val name = (info["name"] as? ByteArray)?.toString(Charsets.UTF_8)?.trim()?.ifBlank { null } ?: "torrent"
             val pieceLength = (info["piece length"] as? Long)?.toInt() ?: 0
             if (pieceLength <= 0 || pieceLength > (1 shl 25)) {
@@ -248,7 +261,7 @@ class TorrentInfo private constructor(
             }
             return TorrentInfo(
                 name.take(200), total, pieceLength, hashes, infoHash,
-                urls.filter { it.isNotEmpty() }.distinct(), single != null
+                urls.filter { it.isNotEmpty() }.distinct(), single != null, seedNodes
             )
         }
     }

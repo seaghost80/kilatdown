@@ -170,5 +170,13 @@ Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu ba
 - **Uji core 19/19**: parse magnet (hex/base32/dn/tr ganda; v2, hash pendek, tanpa xt ditolak), round-trip encode, E2E magnet lewat Engine (bit ekstensi BEP 10 terpasang di handshake klien; metadata dilayani seeder palsu; file hasil identik sumber).
 - **Jebakan baru**: `Cursor.dict()` sudah mengonsumsi `'d'` pembuka — helper span yang expect dua kali gagal "offset 1 diharapkan 'd'"; filter tracker magnet wajib menerima `udp://` selain `http://`.
 
+## DHT (BEP 5) — sumber peer tanpa tracker (20 Des 2026, belum rilis)
+
+- **`Dht.kt`** (core, JVM murni, tanpa pustaka baru): KRPC atas UDP (bencode sudah ada), `get_peers` ke node bootstrap + kunci `nodes` torrent tanpa tracker; peer dikumpulkan dari `values`/`peers` respons; transaction id diverifikasi; timeout 2×4 dtk per node; pesan jujur bila swarm kosong.
+- **Engine**: `collectPeers` = tracker dulu, DHT fallback saat tracker kosong/mati atau magnet tanpa `tr=`; refill saat unduhan juga jatuh ke DHT. `TorrentInfo.seedNodes` mem-parse kunci `nodes` ([host, port]) sebagai seed DHT.
+- **Batas jujur**: tabel routing penuh + PE exchange (menjelajah node) belum — compact node info respons tidak membawa IP (BEP 5), walking butuh routing table yang tumbuh dari PE exchange; terdokumentasi di kode. `announce_peer` dilewati (download-only, tanpa seeding).
+- **Uji core 21/21**: node KRPC palsu (get_peers → peer tetap), magnet tanpa `tr=` end-to-end lewat DHT (DONE + file identik + bit BEP 10), ERROR jujur bila bootstrap DHT mati.
+- **Bootstrap publik**: dht.libtorrent.org:2501, dht.transmissionbt.com:6881, router.bittorrent.com:6881 (data, bisa diganti untuk uji offline). Uji jaringan nyata belum dilakukan (lingkungan offline).
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.
