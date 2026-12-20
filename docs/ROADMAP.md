@@ -162,5 +162,13 @@ Permintaan: unduh dari berkas torrent dengan rasa unduhan biasa (progres satu ba
 - **APK Android debug ter-build** berisi UI torrent. **E2E perangkat tertunda**: minipc tanpa izin KVM (`/dev/kvm` milik root:kvm, user di luar grup; emulator menolak TCG) dan sudo interaktif. Opsi: `sudo gpasswd -a jhony kvm` lalu logout/login, atau pasang APK di OPPO Reno10 langsung.
 - **Jebakan harness yang ketemu** (terdokument biar tidak terulang): peer_id handshake **wajib 20 byte** — 16 byte menggeser baca handshake klien sehingga framing pesan berikutnya hancur ("panjang pesan aneh"); clipboard X mati bersama JVM yang men-set-nya (tanpa clipmanager) → ketik karakter mentah via `Robot`.
 
+## Magnet (BEP 9/10) — dict info dari peer (20 Des 2026, belum rilis)
+
+- **Jalur magnet**: link `magnet:?xt=urn:btih:<hex40|base32-32>&dn=..&tr=..` diterima dialog tambah kedua platform; engine announce ke tracker `tr=` (HTTP/UDP), lalu ambil dict `info` dari peer lewat ekstensi `ut_metadata` (BEP 10: bit `reserved[5]&0x10`, pesan id 20; request `msg_type 0`, data `msg_type 1` + ekor mentah), **verifikasi SHA-1 metadata == info_hash magnet** sebelum dipercaya; unduhan lalu persis torrent biasa (sekuensial, resume, jeda/lanjut).
+- **Penolakan jujur**: magnet v2 (`btmh`) dan magnet tanpa `tr=` (butuh DHT) → ERROR pesan jelas. DHT = pekerjaan lanjutan.
+- **Encoder bencode kanonik** masuk `Bencode` (sebelumnya decoder saja) untuk extended handshake/request; `dictSpan()` memisah dict + ekor mentah pesan data BEP 9.
+- **Uji core 19/19**: parse magnet (hex/base32/dn/tr ganda; v2, hash pendek, tanpa xt ditolak), round-trip encode, E2E magnet lewat Engine (bit ekstensi BEP 10 terpasang di handshake klien; metadata dilayani seeder palsu; file hasil identik sumber).
+- **Jebakan baru**: `Cursor.dict()` sudah mengonsumsi `'d'` pembuka — helper span yang expect dua kali gagal "offset 1 diharapkan 'd'"; filter tracker magnet wajib menerima `udp://` selain `http://`.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

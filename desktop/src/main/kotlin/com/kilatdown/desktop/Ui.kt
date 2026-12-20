@@ -188,7 +188,7 @@ object Aksi {
 
     fun tambah(teks: String, kualitas: String?, headers: String? = null, userAgent: String? = null, nama: String? = null): Int {
         val semua = teks.lines().map { it.trim() }
-            .filter { it.startsWith("http://") || it.startsWith("https://") }.distinct()
+            .filter { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("magnet:") }.distinct()
         val (ditolak, baris) = semua.partition { Guard.isBlocked(it) }
         lastBlocked = ditolak.size
         val aktif = synchronized(Repo) { Repo.tasks.toList() }

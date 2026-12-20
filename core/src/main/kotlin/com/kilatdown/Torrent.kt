@@ -125,7 +125,52 @@ object Bencode {
             pos += n
             return out
         }
+
+        /** Dict di awal data + jumlah byte yang dikonsumsi (untuk pesan data BEP 9:
+         *  dict + ekor metadata mentah; prefix panjang message mencakup keduanya).
+         *  dict() sendiri sudah mengonsumsi 'd' pembuka — jangan expect dua kali. */
+        fun dictSpan(): Pair<Map<String, Any?>, Int> {
+            val m = dict()
+            return m to pos
+        }
     }
+
+    /** Encoder bencode kanonik (kunci dict terurut) — extended handshake BEP 10
+     *  dan request/piece metadata BEP 9. */
+    fun encode(v: Any?): ByteArray {
+        val o = java.io.ByteArrayOutputStream()
+        fun enc(v: Any?) {
+            when (v) {
+                is Long -> o.write("i${v}e".toByteArray(Charsets.ISO_8859_1))
+                is Int -> o.write("i${v}e".toByteArray(Charsets.ISO_8859_1))
+                is ByteArray -> {
+                    o.write("${v.size}:".toByteArray(Charsets.ISO_8859_1)); o.write(v)
+                }
+                is String -> {
+                    val b = v.toByteArray(Charsets.UTF_8)
+                    o.write("${b.size}:".toByteArray(Charsets.ISO_8859_1)); o.write(b)
+                }
+                is List<*> -> {
+                    o.write('l'.code.toInt()); v.forEach { enc(it) }; o.write('e'.code.toInt())
+                }
+                is Map<*, *> -> {
+                    o.write('d'.code.toInt())
+                    @Suppress("UNCHECKED_CAST")
+                    (v as Map<String, Any?>).entries.sortedBy { it.key }.forEach { e ->
+                        val kb = e.key.toByteArray(Charsets.UTF_8)
+                        o.write("${kb.size}:".toByteArray(Charsets.ISO_8859_1)); o.write(kb); enc(e.value)
+                    }
+                    o.write('e'.code.toInt())
+                }
+                else -> throw IllegalArgumentException("bencode encode: ${v?.let { it::class.simpleName } ?: "null"}")
+            }
+        }
+        enc(v)
+        return o.toByteArray()
+    }
+
+    /** Lihat Cursor.dictSpan(). */
+    fun dictSpan(bytes: ByteArray): Pair<Map<String, Any?>, Int> = Cursor(bytes).dictSpan()
 }
 
 /** Metadata .torrent hasil parse. Prototipe ini mendukung torrent SATU berkas. */
@@ -150,6 +195,33 @@ class TorrentInfo private constructor(
             @Suppress("UNCHECKED_CAST")
             val info = root["info"] as? Map<String, Any?>
                 ?: throw IllegalArgumentException("Metadata 'info' bukan dict")
+            val urls = buildList {
+                (root["announce"] as? ByteArray)?.toString(Charsets.UTF_8)?.trim()
+                    ?.takeIf { it.isNotEmpty() }?.let { add(it) }
+                (root["announce-list"] as? List<*>)?.forEach { tier ->
+                    (tier as? List<*>)?.forEach { u ->
+                        (u as? ByteArray)?.toString(Charsets.UTF_8)?.trim()
+                            ?.takeIf { it.isNotEmpty() }?.let { add(it) }
+                    }
+                }
+            }
+            return fromInfo(info, infoHash, urls)
+        }
+
+        /** Bangun dari dict `info` polos (metadata BEP 9 — jalur magnet). announce
+         *  datang dari pemanggil (tracker tr= magnet), bukan dari metainfo. */
+        fun fromInfoBytes(infoBytes: ByteArray, announceUrls: List<String>, expectHash: ByteArray? = null): TorrentInfo {
+            val infoHash = MessageDigest.getInstance("SHA-1").digest(infoBytes)
+            if (expectHash != null && !expectHash.contentEquals(infoHash)) {
+                throw IllegalArgumentException("Metadata tidak cocok dengan info_hash")
+            }
+            @Suppress("UNCHECKED_CAST")
+            val info = Bencode.decode(infoBytes) as? Map<String, Any?>
+                ?: throw IllegalArgumentException("Metadata bukan dict bencode")
+            return fromInfo(info, infoHash, announceUrls)
+        }
+
+        private fun fromInfo(info: Map<String, Any?>, infoHash: ByteArray, urls: List<String>): TorrentInfo {
             val name = (info["name"] as? ByteArray)?.toString(Charsets.UTF_8)?.trim()?.ifBlank { null } ?: "torrent"
             val pieceLength = (info["piece length"] as? Long)?.toInt() ?: 0
             if (pieceLength <= 0 || pieceLength > (1 shl 25)) {
@@ -174,18 +246,78 @@ class TorrentInfo private constructor(
             if (hashes.size != nExpected) {
                 throw IllegalArgumentException("Jumlah hash piece (${hashes.size}) tidak cocok dengan ukuran torrent ($nExpected)")
             }
-            val urls = buildList {
-                (root["announce"] as? ByteArray)?.toString(Charsets.UTF_8)?.trim()
-                    ?.takeIf { it.isNotEmpty() }?.let { add(it) }
-                (root["announce-list"] as? List<*>)?.forEach { tier ->
-                    (tier as? List<*>)?.forEach { u ->
-                        (u as? ByteArray)?.toString(Charsets.UTF_8)?.trim()
-                            ?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            return TorrentInfo(
+                name.take(200), total, pieceLength, hashes, infoHash,
+                urls.filter { it.isNotEmpty() }.distinct(), single != null
+            )
+        }
+    }
+}
+
+/**
+ * Magnet link (BEP 9): info-hash v1 (hex 40 karakter atau base32 32), nama
+ * tampilan (dn), dan tracker (tr=, boleh banyak). Magnet v2 (btmh) dan magnet
+ * tanpa tracker (butuh DHT) ditolak dengan pesan jujur — belum didukung.
+ */
+object Magnet {
+    class Link(val infoHash: ByteArray, val name: String?, val trackers: List<String>)
+
+    fun parse(url: String): Link {
+        val u = url.trim()
+        require(u.startsWith("magnet:", true)) { "Bukan magnet link" }
+        val q = u.substringAfter('?', "")
+        var infoHash: ByteArray? = null
+        var name: String? = null
+        val trackers = mutableListOf<String>()
+        for (pair in q.split('&')) {
+            if (pair.isEmpty()) continue
+            val k = pair.substringBefore('=').lowercase()
+            val v = pair.substringAfter('=', "")
+            val dec = runCatching { java.net.URLDecoder.decode(v, "UTF-8") }.getOrDefault(v)
+            when (k) {
+                "xt" -> {
+                    if (!dec.startsWith("urn:btih:", true)) {
+                        throw IllegalArgumentException(
+                            if (dec.startsWith("urn:btmh:", true)) "Magnet v2 (btmh) belum didukung di versi ini"
+                            else "'xt' bukan urn:btih:"
+                        )
+                    }
+                    val h = dec.substring(9).trim()
+                    infoHash = when {
+                        h.length == 40 && h.all { it.isDigit() || it.isLetter() } ->
+                            h.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                        h.length == 32 && h.uppercase().all { it in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" } ->
+                            base32(h.uppercase())
+                        else -> throw IllegalArgumentException("info-hash magnet tak dikenal (${h.length} karakter)")
                     }
                 }
-            }.filter { it.isNotEmpty() }.distinct()
-            return TorrentInfo(name.take(200), total, pieceLength, hashes, infoHash, urls, single != null)
+                "dn" -> name = dec
+                "tr" -> if (dec.isNotBlank() && (dec.startsWith("http", true) || dec.startsWith("udp", true))) {
+                    trackers.add(dec.trim())
+                }
+            }
         }
+        val ih = infoHash ?: throw IllegalArgumentException("Magnet tanpa xt=urn:btih:")
+        return Link(ih, name?.take(200), trackers.distinct())
+    }
+
+    /** RFC 4648 base32 (A-Z2-7): 32 karakter = 20 byte. */
+    private fun base32(s: String): ByteArray {
+        val out = ByteArray(s.length * 5 / 8)
+        var buf = 0L
+        var bits = 0
+        var oi = 0
+        for (c in s) {
+            val v = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c)
+            require(v >= 0) { "base32 rusak" }
+            buf = (buf shl 5) or v.toLong()
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                out[oi++] = ((buf shr bits) and 0xFF).toByte()
+            }
+        }
+        return out
     }
 }
 
@@ -371,6 +503,144 @@ object TorrentClient {
         return if (raw.size == (n + 7) / 8) raw else null
     }
 
+    private fun sendMsg(out: DataOutputStream, id: Int, payload: ByteArray) {
+        val bb = ByteBuffer.allocate(5 + payload.size)
+        bb.putInt(1 + payload.size).put(id.toByte()).put(payload)
+        out.write(bb.array())
+        out.flush()
+    }
+
+    private fun readMsg(input: DataInputStream): Pair<Int, ByteArray> {
+        val lenB = ByteArray(4)
+        input.readFully(lenB)
+        val len = intAt(lenB, 0)
+        if (len == 0) return -1 to ByteArray(0) // keep-alive
+        if (len < 1 || len > MAX_MSG) throw RuntimeException("Panjang pesan peer aneh: $len")
+        val body = ByteArray(len)
+        input.readFully(body)
+        return (body[0].toInt() and 0xFF) to body.copyOfRange(1, body.size)
+    }
+
+    /**
+     * BEP 9/10: ambil dict info (metadata) dari peer lewat ekstensi ut_metadata —
+     * jalur magnet (tanpa berkas .torrent). Peer dicoba berurutan; peer tanpa
+     * ekstensi dilewati. Metadata diverifikasi terhadap info_hash dari link magnet
+     * sebelum dipercaya (SHA-1).
+     */
+    internal fun fetchMetadata(
+        peers: List<Peer>,
+        infoHash: ByteArray,
+        peerId: ByteArray,
+        cancel: AtomicBoolean
+    ): TorrentInfo {
+        require(infoHash.size == 20) { "info_hash harus 20 byte" }
+        var lastErr: String? = null
+        for (peer in peers.take(4)) {
+            if (cancel.get()) throw RuntimeException("Dibatalkan")
+            try {
+                return fetchMetadataFrom(peer, infoHash, peerId, cancel)
+            } catch (e: Exception) {
+                lastErr = e.message
+                Log.w(TAG, "metadata dari peer ${peer.host}:${peer.port} gagal: ${e.message}")
+            }
+        }
+        throw RuntimeException(
+            "Tidak ada peer yang bisa memberi metadata (BEP 9)" +
+                (lastErr?.let { ": $it" } ?: "")
+        )
+    }
+
+    private fun fetchMetadataFrom(
+        peer: Peer, infoHash: ByteArray, peerId: ByteArray, cancel: AtomicBoolean
+    ): TorrentInfo {
+        val s = Socket()
+        try {
+            s.connect(InetSocketAddress(peer.host, peer.port), 10_000)
+            s.soTimeout = 20_000
+            s.tcpNoDelay = true
+            val input = DataInputStream(s.getInputStream())
+            val output = DataOutputStream(s.getOutputStream())
+            // handshake: TULIS dulu baru baca (aturan sama seperti unduhan piece)
+            val reserved = ByteArray(8).also { it[5] = 0x10 } // BEP 10: bit ekstensi
+            val hsOut = ByteBuffer.allocate(68)
+                .put(19.toByte()).put("BitTorrent protocol".toByteArray(Charsets.ISO_8859_1))
+                .put(reserved).put(infoHash).put(peerId)
+            output.write(hsOut.array())
+            output.flush()
+            val psl = input.readUnsignedByte()
+            if (psl != 19) throw RuntimeException("Peer bukan BitTorrent (pstrlen=$psl)")
+            input.readFully(ByteArray(19 + 8 + 20 + 20))
+            // extended handshake kita (BEP 10: ext id 0) — iklankan ut_metadata
+            sendMsg(output, 20, byteArrayOf(0) + Bencode.encode(mapOf("m" to mapOf("ut_metadata" to 2))))
+            // tunggu extended handshake peer: id ut_metadata + metadata_size
+            var utId = -1
+            var metaSize = -1
+            val t0 = System.currentTimeMillis()
+            while ((utId < 0 || metaSize < 0) && !cancel.get()) {
+                if (System.currentTimeMillis() - t0 > 20_000) throw RuntimeException("Peer tidak mengirim extended handshake")
+                val (id, pl) = readMsg(input)
+                if (id == 20 && pl.isNotEmpty() && pl[0] == 0.toByte()) {
+                    @Suppress("UNCHECKED_CAST")
+                    val d = runCatching { Bencode.decode(pl.copyOfRange(1, pl.size)) as? Map<String, Any?> }.getOrNull()
+                    if (d != null) {
+                        @Suppress("UNCHECKED_CAST")
+                        val m = d["m"] as? Map<String, Any?>
+                        val adv = (m?.get("ut_metadata") as? Long)?.toInt()
+                        if (adv != null && adv > 0) utId = adv
+                        val sz = (d["metadata_size"] as? Long)?.toInt()
+                        if (sz != null && sz > 0) metaSize = sz
+                    }
+                }
+            }
+            if (cancel.get()) throw RuntimeException("Dibatalkan")
+            if (utId < 0) throw RuntimeException("Peer tidak mendukung ut_metadata (BEP 9)")
+            if (metaSize > 4 shl 20) throw RuntimeException("metadata_size tak wajar: $metaSize")
+            val nBlocks = (metaSize + BLOCK - 1) / BLOCK
+            // minta semua blok sekaligus (metadata kecil); kumpulkan sampai lengkap
+            for (i in 0 until nBlocks) {
+                sendMsg(output, 20, byteArrayOf(utId.toByte()) +
+                    Bencode.encode(mapOf("msg_type" to 0L, "piece" to i.toLong())))
+            }
+            val chunks = arrayOfNulls<ByteArray>(nBlocks)
+            var got = 0
+            val t1 = System.currentTimeMillis()
+            while (got < nBlocks && !cancel.get()) {
+                if (System.currentTimeMillis() - t1 > 30_000) throw RuntimeException("Metadata tidak lengkap (timeout)")
+                val (id, pl) = readMsg(input)
+                if (id != 20 || pl.isEmpty() || (pl[0].toInt() and 0xFF) != utId) continue
+                val body = pl.copyOfRange(1, pl.size)
+                val (d, consumed) = Bencode.dictSpan(body)
+                when ((d["msg_type"] as? Long)?.toInt()) {
+                    1 -> {
+                        val piece = (d["piece"] as? Long)?.toInt() ?: -1
+                        val raw = body.copyOfRange(consumed, body.size)
+                        if (piece in 0 until nBlocks && raw.isNotEmpty() && chunks[piece] == null) {
+                            chunks[piece] = raw
+                            got++
+                        }
+                    }
+                    2 -> throw RuntimeException("Peer menolak permintaan metadata")
+                }
+            }
+            if (cancel.get()) throw RuntimeException("Dibatalkan")
+            if (got < nBlocks) throw RuntimeException("Metadata tidak lengkap ($got/$nBlocks)")
+            val info = ByteArray(metaSize)
+            var off = 0
+            for (i in 0 until nBlocks) {
+                val c = chunks[i] ?: throw RuntimeException("Blok metadata $i hilang")
+                val take = minOf(c.size, metaSize - off)
+                c.copyInto(info, off, 0, take)
+                off += take
+            }
+            val digest = MessageDigest.getInstance("SHA-1").digest(info)
+            if (!digest.contentEquals(infoHash)) throw RuntimeException("Metadata tidak cocok dengan info_hash")
+            // announce diisi pemanggil (tracker tr= magnet); dict info dari metadata
+            return TorrentInfo.fromInfoBytes(info, emptyList(), infoHash)
+        } finally {
+            runCatching { s.close() }
+        }
+    }
+
     internal fun download(
         info: TorrentInfo,
         peers: List<Peer>,
@@ -410,24 +680,6 @@ object TorrentClient {
 
         fun release(i: Int) = synchronized(lock) { inFlight.remove(i) }
 
-        fun sendMsg(out: DataOutputStream, id: Int, payload: ByteArray) {
-            val bb = ByteBuffer.allocate(5 + payload.size)
-            bb.putInt(1 + payload.size).put(id.toByte()).put(payload)
-            out.write(bb.array())
-            out.flush()
-        }
-
-        fun readMsg(input: DataInputStream): Pair<Int, ByteArray> {
-            val lenB = ByteArray(4)
-            input.readFully(lenB)
-            val len = intAt(lenB, 0)
-            if (len == 0) return -1 to ByteArray(0) // keep-alive
-            if (len < 1 || len > MAX_MSG) throw RuntimeException("Panjang pesan peer aneh: $len")
-            val body = ByteArray(len)
-            input.readFully(body)
-            return (body[0].toInt() and 0xFF) to body.copyOfRange(1, body.size)
-        }
-
         fun worker(peer: Peer) {
             var sock: Socket? = null
             var claimed = -1
@@ -456,9 +708,10 @@ object TorrentClient {
                 // --- handshake ---
                 // KIRIM dulu baru baca: kalau dua-duanya baca dulu, deadlock (kedua pihak
                 // menunggu read yang tak akan pernah datang) sampai soTimeout membunuh worker.
+                val reserved = ByteArray(8).also { it[5] = 0x10 } // BEP 10: bit ekstensi
                 val outHs = ByteBuffer.allocate(68)
                     .put(19.toByte()).put("BitTorrent protocol".toByteArray(Charsets.ISO_8859_1))
-                    .put(ByteArray(8)).put(info.infoHash).put(peerId)
+                    .put(reserved).put(info.infoHash).put(peerId)
                 output.write(outHs.array())
                 output.flush()
                 val psl = input.readUnsignedByte()

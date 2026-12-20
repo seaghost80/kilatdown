@@ -182,7 +182,7 @@ class MainActivity : AppCompatActivity() {
     /** Parse teks multi-baris menjadi task; return jumlah yang ditambahkan. */
     private fun addUrlsFromText(text: String, quality: String? = null, scheduleAt: Long? = null): Int {
         val all = text.lines().map { it.trim() }
-            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .filter { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("magnet:") }
             .distinct()
         // Konten yang dilindungi (Layar Rumah) ditolak sejak awal
         val (blocked, lines) = all.partition { Guard.isBlocked(it) }

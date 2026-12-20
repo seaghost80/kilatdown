@@ -106,7 +106,8 @@ class TorrentTest {
         assertTrue(err!!.contains("multi-berkas"), "pesan: $err")
     }
 
-    @Test fun magnetDitolakDenganPesanJujur() {
+    @Test fun magnetTanpaTrackerDitolakJujur() {
+        // magnet dengan tr= kini didukung (BEP 9); tanpa tracker butuh DHT -> pesan jujur
         Kilat.platform = TestPlatform(tempDir("magnet"))
         val task = DownloadTask(url = "magnet:?xt=urn:btih:" + "a".repeat(40), fileName = "")
         val latch = CountDownLatch(1)
@@ -114,8 +115,8 @@ class TorrentTest {
         Engine.start(task, 1) { t ->
             if (t.status == Status.ERROR) { err = t.error; latch.countDown() }
         }
-        assertTrue(latch.await(15, TimeUnit.SECONDS), "task magnet harus ERROR")
-        assertTrue(err!!.contains("magnet"), "pesan: $err")
+        assertTrue(latch.await(15, TimeUnit.SECONDS), "task magnet tanpa tracker harus ERROR")
+        assertTrue(err!!.contains("DHT belum didukung"), "pesan: $err")
     }
 
     @Test fun trackerHttpMemberiPeerKompak() {
@@ -292,6 +293,79 @@ class TorrentTest {
         assertTrue(luar.exists(), "berkas di luar torrents/ bukan milik engine")
     }
 
+    @Test fun magnetParse() {
+        val hex = "0123456789abcdef0123456789abcdef01234567"
+        val m = Magnet.parse(
+            "magnet:?xt=urn:btih:$hex&dn=Contoh%20Berkas" +
+                "&tr=http%3A%2F%2Ftracker.example%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker2.example%3A6969"
+        )
+        assertEquals(20, m.infoHash.size)
+        assertEquals(hex.chunked(2).map { it.toInt(16).toByte() }.toList(), m.infoHash.toList())
+        assertEquals("Contoh Berkas", m.name)
+        assertEquals(
+            listOf("http://tracker.example:80/announce", "udp://tracker2.example:6969"),
+            m.trackers
+        )
+        // base32 32 karakter menghasilkan hash yang sama
+        val m2 = Magnet.parse("magnet:?xt=urn:btih:" + b32encode(m.infoHash))
+        assertEquals(m.infoHash.toList(), m2.infoHash.toList())
+        // penolakan jujur: v2, hash pendek, tanpa xt
+        assertFailsWith<IllegalArgumentException> { Magnet.parse("magnet:?xt=urn:btmh:" + "a".repeat(40)) }
+        assertFailsWith<IllegalArgumentException> { Magnet.parse("magnet:?xt=urn:btih:pendek") }
+        assertFailsWith<IllegalArgumentException> { Magnet.parse("magnet:?dn=tanpa-xt") }
+    }
+
+    private fun b32encode(bytes: ByteArray): String {
+        val alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        val sb = StringBuilder()
+        var buf = 0
+        var bits = 0
+        for (b in bytes) {
+            buf = (buf shl 8) or (b.toInt() and 0xFF)
+            bits += 8
+            while (bits >= 5) {
+                bits -= 5
+                sb.append(alpha[(buf shr bits) and 31])
+            }
+        }
+        if (bits > 0) sb.append(alpha[(buf shl (5 - bits)) and 31])
+        return sb.toString()
+    }
+
+    @Test fun bencodeEncodeRoundTrip() {
+        val v = mapOf("b" to listOf(1L, 2L), "a" to "x".toByteArray(), "i" to 7L)
+        val dec = Bencode.decode(Bencode.encode(v)) as Map<*, *>
+        assertEquals(listOf(1L, 2L), dec["b"])
+        assertContentEquals("x".toByteArray(), dec["a"] as ByteArray)
+        assertEquals(7L, dec["i"])
+    }
+
+    @Test fun magnetEndToEndLewatEngine() {
+        val dir = tempDir("magnet-e2e")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val fx = fixture()
+        val metadata = benc(fx.infoMap)
+        val seeder = FakeSeeder(fx.content, fx.pieceLength, fx.infoHash, metadata = metadata)
+        FakeTracker(listOf("127.0.0.1" to seeder.port)).use { tracker ->
+            val hex = fx.infoHash.joinToString("") { "%02x".format(it) }
+            val magnet = "magnet:?xt=urn:btih:$hex&dn=tes.bin&tr=" +
+                java.net.URLEncoder.encode("http://127.0.0.1:${tracker.port}/announce", "UTF-8")
+            val task = DownloadTask(url = magnet, fileName = "")
+            val latch = CountDownLatch(1)
+            Engine.start(task, 2) { t ->
+                if (t.status == Status.DONE || t.status == Status.ERROR) latch.countDown()
+            }
+            assertTrue(latch.await(60, TimeUnit.SECONDS), "status=${task.status} err=${task.error}")
+            assertEquals(Status.DONE, task.status, task.error)
+            assertEquals("tes.bin", task.fileName)
+            assertContentEquals(fx.content, File(task.savedPath!!).readBytes())
+            assertTrue(seeder.sawExtBit, "klien harus memasang bit ekstensi BEP 10")
+            assertTrue(seeder.metadataServed.get() > 0, "metadata harus dilayani seeder")
+        }
+        seeder.close()
+    }
+
     @Test fun peerSebagianPunyaSemuaPieceTetapSelesai() {
         val dir = tempDir("sebagian")
         Kilat.platform = TestPlatform(dir)
@@ -439,11 +513,16 @@ private class FakeSeeder(
     private val pieceLength: Int,
     private val infoHash: ByteArray,
     private val havePieces: (Int) -> Boolean = { true },
-    private val corruptFirstBlockOfPiece0: Boolean = false
+    private val corruptFirstBlockOfPiece0: Boolean = false,
+    /** dict `info` bencoded — bila ada, seeder melayani metadata BEP 9 (jalur magnet). */
+    private val metadata: ByteArray? = null
 ) : AutoCloseable {
     val server = ServerSocket(0)
     val port: Int get() = server.localPort
     val requestOrder = java.util.Collections.synchronizedList(mutableListOf<Int>())
+    /** true bila klien memasang bit ekstensi BEP 10 di handshake. */
+    @Volatile var sawExtBit = false
+    val metadataServed = java.util.concurrent.atomic.AtomicInteger(0)
 
     @Volatile private var stop = false
     private val corrupted = AtomicBoolean(corruptFirstBlockOfPiece0)
@@ -472,6 +551,8 @@ private class FakeSeeder(
             val hs = ByteArray(psl + 8 + 20 + 20)
             input.readFully(hs)
             if (!hs.copyOfRange(psl + 8, psl + 28).contentEquals(infoHash)) { s.close(); return }
+            // bit ekstensi BEP 10 di reserved klien (byte ke-5 dari reserved)
+            if ((hs[psl + 8 + 5].toInt() and 0x10) != 0) sawExtBit = true
             // bitfield (MSB-first) lalu unchoke — urutan penting: bitfield dibaca sebelum claim
             val nPieces = (content.size + pieceLength - 1) / pieceLength
             val bf = ByteArray((nPieces + 7) / 8)
@@ -480,9 +561,39 @@ private class FakeSeeder(
             }
             send(output, 5, bf)
             send(output, 1, ByteArray(0))
+            // extended handshake (BEP 10): iklankan ut_metadata bila punya metadata
+            val meta = metadata
+            if (meta != null) {
+                send(output, 20, byteArrayOf(0) +
+                    benc(mapOf("m" to mapOf("ut_metadata" to 1L), "metadata_size" to meta.size.toLong())))
+            }
             while (!stop) {
                 val msg = readMsg(input) ?: continue // keep-alive
                 when (msg.first) {
+                    20 -> {
+                        // BEP 9: ext id 1 = request metadata (klien memakai id yang kami iklankan)
+                        val pl = msg.second
+                        if (meta != null && pl.isNotEmpty() && pl[0] == 1.toByte()) {
+                            @Suppress("UNCHECKED_CAST")
+                            val rq = runCatching { Bencode.decode(pl.copyOfRange(1, pl.size)) }.getOrNull() as? Map<String, Any?>
+                            if ((rq?.get("msg_type") as? Long) == 0L) {
+                                val piece = (rq["piece"] as? Long)?.toInt() ?: -1
+                                val off = piece * 16384
+                                if (piece >= 0 && off < meta.size) {
+                                    val end = minOf(off + 16384, meta.size)
+                                    metadataServed.incrementAndGet()
+                                    send(output, 20, byteArrayOf(1) +
+                                        benc(mapOf(
+                                            "msg_type" to 1L,
+                                            "piece" to piece.toLong(),
+                                            "total_size" to meta.size.toLong()
+                                        )) +
+                                        meta.copyOfRange(off, end))
+                                }
+                            }
+                        }
+                        // ext id 0 (handshake klien) diabaikan
+                    }
                     6 -> { // request: index, begin, length
                         val idx = intAt(msg.second, 0)
                         val begin = intAt(msg.second, 4)
