@@ -8,7 +8,7 @@ plugins {
 }
 
 // Versi desktop terpisah dari versionName Android; tag rilisnya "desktop-vX.Y.Z".
-val versiDesktop = "0.8.0"
+val versiDesktop = "0.9.0"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
