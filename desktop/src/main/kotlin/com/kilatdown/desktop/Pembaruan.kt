@@ -3,6 +3,7 @@
 
 package com.kilatdown.desktop
 
+import com.kilatdown.releaseNotesFor
 import com.kilatdown.Kilat
 import org.json.JSONArray
 import java.net.HttpURLConnection
@@ -88,7 +89,7 @@ object Pembaruan {
         } finally { c.disconnect() }
     }
 
-    private fun ringkas(body: String) = body.lines().map { it.trim() }
+    private fun ringkas(body: String) = releaseNotesFor(body).lines().map { it.trim() }
         .filter { it.startsWith("- ") || it.startsWith("* ") }.take(3)
         .joinToString("\n") { "• " + it.drop(2).replace("**", "").replace("`", "") }
 

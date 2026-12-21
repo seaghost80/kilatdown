@@ -98,4 +98,15 @@ class CoreTest {
         assertEquals(sub.downloadedBytes, sub2.downloadedBytes)
         assertFalse(pulih.loadSubProgress("yta", DownloadTask(url = "a", fileName = "")))
     }
+
+    @Test fun bahasaBawaanInggrisIndonesiaBilaSistemIndonesia() {
+        assertTrue(I18n.isIndonesian(java.util.Locale.forLanguageTag("id-ID")))
+        assertTrue(I18n.isIndonesian(java.util.Locale("in", "ID"))) // kode warisan Android lama
+        assertFalse(I18n.isIndonesian(java.util.Locale.US))
+        val asal = I18n.indonesian
+        try {
+            I18n.indonesian = false; assertEquals("Downloading audio", tr("Mengunduh audio", "Downloading audio"))
+            I18n.indonesian = true; assertEquals("Mengunduh audio", tr("Mengunduh audio", "Downloading audio"))
+        } finally { I18n.indonesian = asal }
+    }
 }

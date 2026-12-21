@@ -20,7 +20,7 @@ class LaneBar @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nul
 
     fun set(progress: FloatArray, trackColor: Int, fillColor: Int) {
         lanes = progress; track.color = trackColor; fill.color = fillColor
-        contentDescription = "${progress.size} koneksi"
+        contentDescription = tr("${progress.size} koneksi", "${progress.size} connections")
         invalidate()
     }
 

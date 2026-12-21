@@ -82,7 +82,7 @@ class DownloadAdapter(
         val rateText = if (t.status == Status.RUNNING && (phase == null || t.speedBps > 0)) buildString {
             append(fmtSpeed(t.speedBps).ifEmpty { "…" })
             val left = t.totalSize - t.downloadedBytes
-            if (t.speedBps > 0 && t.totalSize > 0 && left > 0) append(" · sisa ${fmtEta(left / t.speedBps)}")
+            if (t.speedBps > 0 && t.totalSize > 0 && left > 0) append(tr(" · sisa ", " · ") + fmtEta(left / t.speedBps) + tr("", " left"))
         } else ""
         holder.rate.visibility = View.GONE
 
@@ -116,7 +116,7 @@ class DownloadAdapter(
             if (rateText.isNotEmpty()) append(" · $rateText")
             if (t.scheduleAt != null && t.status == Status.QUEUED) {
                 val f = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
-                append(" · jadwal ${f.format(java.util.Date(t.scheduleAt!!))}")
+                append(tr(" · jadwal ", " · scheduled ") + f.format(java.util.Date(t.scheduleAt!!)))
             }
             if (t.repeatRule != null) append(" · berulang")
             t.error?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
@@ -207,10 +207,10 @@ class DownloadAdapter(
         fun fmtEta(seconds: Double): String {
             val s = seconds.toLong().coerceAtLeast(0)
             return when {
-                s < 60 -> "$s dtk"
+                s < 60 -> "$s " + tr("dtk", "s")
                 s < 3600 -> "%d:%02d".format(s / 60, s % 60)
                 s < 360_000 -> "%d:%02d:%02d".format(s / 3600, (s % 3600) / 60, s % 60)
-                else -> "lama"
+                else -> tr("lama", "a long time")
             }
         }
     }

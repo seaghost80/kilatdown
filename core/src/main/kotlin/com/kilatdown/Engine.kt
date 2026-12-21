@@ -35,7 +35,8 @@ object Engine {
     private const val CONNECT_TIMEOUT = 15_000
     private const val READ_TIMEOUT = 30_000
     private const val BUFFER = 64 * 1024
-    private const val STALL_NOTE = "Progres macet 45 dtk — CDN/jaringan kemungkinan membatasi. Tekan Jeda lalu Lanjut."
+    private val STALL_NOTE get() = tr("Progres macet 45 dtk — CDN/jaringan kemungkinan membatasi. Tekan Jeda lalu Lanjut.",
+        "No progress for 45 s — the CDN/network may be throttling. Tap Pause, then Resume.")
     private const val RIP_CAP = 30
 
     /** Playlist yt bila path /playlist atau hanya bawa parameter list tanpa video target. */
@@ -264,7 +265,7 @@ object Engine {
                         headers = task.headers, userAgent = task.userAgent))
                 }
                 task.status = Status.DONE
-                task.error = "Carousel Instagram: ${items.size} berkas masuk antrian"
+                task.error = tr("Carousel Instagram: ${items.size} berkas masuk antrian", "Instagram carousel: ${items.size} files added to the queue")
                 onChange(task)
                 P.onQueueChanged()
                 return
@@ -279,7 +280,7 @@ object Engine {
             // Rip playlist: pecah jadi task per-video dengan setting auth/kualitas yang sama
             if (looksLikePlaylist(task.url)) {
                 val items = YouTubeBridge.ripList(task.url, RIP_CAP)
-                if (items.isEmpty()) throw RuntimeException("Playlist kosong atau tidak terbaca")
+                if (items.isEmpty()) throw RuntimeException(tr("Playlist kosong atau tidak terbaca", "Playlist is empty or unreadable"))
                 items.forEach { (t, u) ->
                     val nm = t.take(120).replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_")
                     Repo.add(DownloadTask(
@@ -288,7 +289,7 @@ object Engine {
                     ))
                 }
                 task.status = Status.DONE
-                task.error = "Rip playlist: ${items.size} task masuk antrian"
+                task.error = tr("Rip playlist: ${items.size} unduhan masuk antrian", "Playlist: ${items.size} downloads added to the queue")
                 onChange(task)
                 P.onQueueChanged()
                 return
@@ -310,7 +311,7 @@ object Engine {
             if (!safeName.isNullOrBlank()) task.fileName = safeName + tag
             onChange(task)
             if (doAudio) {
-                val aUrl = pkg.audioUrl ?: throw RuntimeException("Audio tidak tersedia untuk video ini")
+                val aUrl = pkg.audioUrl ?: throw RuntimeException(tr("Audio tidak tersedia untuk video ini", "No audio available for this video"))
                 task.url = aUrl
                 // null = dijeda/dihentikan: JANGAN simpan berkas setengah jadi sebagai selesai
                 val f = downloadSub(aUrl, maxConn, job, task, onChange, "yta")
@@ -344,7 +345,7 @@ object Engine {
                     return
                 }
                 else -> throw RuntimeException(
-                    "Video ini tidak menyajikan stream yang bisa diunduh (DRM/video privat)"
+                    tr("Video ini tidak menyajikan stream yang bisa diunduh (DRM/video privat)", "This video offers no downloadable stream (DRM or private video)")
                 )
             }
         } else if (looksLikeHls(task.url, task)) {
@@ -470,7 +471,7 @@ object Engine {
 
         // 4. Verify & finalize
         if (task.totalSize > 0 && task.downloadedBytes < task.totalSize) {
-            throw IllegalStateException("Belum lengkap: ${task.downloadedBytes}/${task.totalSize}")
+            throw IllegalStateException(tr("Belum lengkap: ", "Incomplete: ") + "${task.downloadedBytes}/${task.totalSize}")
         }
         if (!finalize) {
             // sub-unduh (mis. bagian YouTube pra-mux): part file dibiarkan utuh untuk pemanggil
@@ -531,7 +532,7 @@ object Engine {
                 is ChunkResult.Stalled -> {
                     val n = synchronized(chunk) { chunk.requeues++; chunk.requeues }
                     if (n > MAX_REQUEUES && !job.cancel.get()) {
-                        fatal.set(RuntimeException("Koneksi terlalu sering stall pada chunk ${chunk.start}-${chunk.end}"))
+                        fatal.set(RuntimeException(tr("Koneksi terlalu sering macet pada potongan ", "Connection stalled too often on chunk ") + "${chunk.start}-${chunk.end}"))
                         job.cancel.set(true)
                     } else if (!job.cancel.get()) {
                         queue.add(chunkIdx) // serahkan ke koneksi lain, melanjutkan dari offset tersimpan
@@ -583,7 +584,7 @@ object Engine {
                     val code = conn.responseCode
                     if (code !in 200..299) throw RuntimeException("HTTP $code")
                     if (useRange && code != 206)
-                        throw RuntimeException("Server mengabaikan Range (HTTP $code)")
+                        throw RuntimeException(tr("Server mengabaikan Range", "Server ignored the Range request") + " (HTTP $code)")
                     lastDeclared = conn.contentLengthLong
                     conn.inputStream.use { input ->
                         val buf = ByteArray(BUFFER)
@@ -633,7 +634,7 @@ object Engine {
             return when {
                 job.cancel.get() -> ChunkResult.Cancelled
                 incomplete -> ChunkResult.Failed(
-                    RuntimeException("Chunk ${chunk.start}-${chunk.end} tidak lengkap (${chunk.done}/${chunk.length})")
+                    RuntimeException(tr("Potongan tidak lengkap", "Chunk incomplete") + " ${chunk.start}-${chunk.end} (${chunk.done}/${chunk.length})")
                 )
                 else -> {
                     synchronized(chunk) { chunk.finished = true }
@@ -733,7 +734,7 @@ object Engine {
             if (rV != null) {
                 temps.add(rV); vAcc = rV.length(); vTot = vAcc; refreshParent(); bagV.complete = true
             } else {
-                task.phase = "Mengunduh video"
+                task.phase = tr("Mengunduh video", "Downloading video")
                 temps.add(downloadSub(pkg.videoUrl!!, maxConn, job, task, onChange, "ytv",
                     onProgress = { acc, tot -> vAcc = acc; vTot = tot; refreshParent() }, lanePart = bagV)
                     ?: run { stopClean(task, job, onChange, temps); return }) // dijeda: progres tersimpan di subParts
@@ -746,7 +747,7 @@ object Engine {
             if (rA != null) {
                 temps.add(rA); aAcc = rA.length(); aTot = aAcc; refreshParent(); bagA.complete = true
             } else {
-                task.phase = "Mengunduh audio"
+                task.phase = tr("Mengunduh audio", "Downloading audio")
                 temps.add(downloadSub(pkg.audioUrl!!, maxConn, job, task, onChange, "yta",
                     onProgress = { acc, tot -> aAcc = acc; aTot = tot; refreshParent() }, lanePart = bagA)
                     ?: run { stopClean(task, job, onChange, temps); return })
@@ -757,7 +758,7 @@ object Engine {
             if (job.cancel.get()) { stopClean(task, job, onChange, temps); return }
 
             val base = name?.ifBlank { null } ?: "youtube_video"
-            task.phase = "Menggabungkan video & audio…"
+            task.phase = tr("Menggabungkan video & audio…", "Merging video & audio…")
             task.speedBps = 0.0
             onChange(task)
             // v0.3c: merger MP4 manual (tanpa MediaMuxer) untuk pasangan mp4 progressif
@@ -805,7 +806,7 @@ object Engine {
                 // tombol Buka harus membuka VIDEO-nya, bukan audio (dulu savedPath = berkas audio)
                 saveNamed("$base (audio)$aExt", temps[1], task)
                 task.savedPath = saveNamed("$base (video)$vExt", temps[0], task)
-                task.error = "Penggabungan gagal (${muxErr.message}); video & audio disimpan terpisah"
+                task.error = tr("Penggabungan gagal (${muxErr.message}); video & audio disimpan terpisah", "Merging failed (${muxErr.message}); video & audio saved separately")
                 task.status = Status.DONE
                 task.speedBps = 0.0
                 onChange(task)
@@ -891,7 +892,7 @@ object Engine {
         // Dijeda/dihentikan di tengah: part file berukuran penuh (dipesan di awal) tapi BELUM lengkap
         if (sub.status != Status.DONE) return null
         val f = sub.partFile()
-        if (!f.exists() || f.length() <= 0) throw RuntimeException("Sub-unduh gagal untuk $url")
+        if (!f.exists() || f.length() <= 0) throw RuntimeException(tr("Sub-unduh gagal untuk ", "Partial download failed for ") + url)
         bagian.complete = true
         Log.i("KilatDown", "sub-unduh selesai: ${f.length()} B <- ${url.take(60)}")
         return f
@@ -977,7 +978,7 @@ object Engine {
         task: DownloadTask, maxConn: Int,
         job: Job, onChange: (DownloadTask) -> Unit, capHeight: Int? = null
     ) {
-        val master = httpGetText(task.url, task = task) ?: throw RuntimeException("Gagal memuat playlist HLS")
+        val master = httpGetText(task.url, task = task) ?: throw RuntimeException(tr("Gagal memuat playlist HLS", "Could not load the HLS playlist"))
         var mediaUrl = task.url
         var body = master
         if (body.contains("#EXT-X-STREAM-INF")) {
@@ -997,13 +998,13 @@ object Engine {
                     }
                 }
             }
-            val chosen = bestUriLow ?: bestUri ?: throw RuntimeException("Varian HLS tidak ditemukan")
+            val chosen = bestUriLow ?: bestUri ?: throw RuntimeException(tr("Varian HLS tidak ditemukan", "No HLS variant found"))
             mediaUrl = resolve(task.url, chosen)
-            body = httpGetText(mediaUrl, task = task) ?: throw RuntimeException("Gagal memuat varian HLS")
+            body = httpGetText(mediaUrl, task = task) ?: throw RuntimeException(tr("Gagal memuat varian HLS", "Could not load the HLS variant"))
         }
-        if (!body.contains("#EXTM3U")) throw RuntimeException("Bukan playlist HLS valid")
+        if (!body.contains("#EXTM3U")) throw RuntimeException(tr("Bukan playlist HLS valid", "Not a valid HLS playlist"))
         if (Regex("""#EXT-X-KEY:[^\n]*METHOD=(?!NONE)""").containsMatchIn(body)) {
-            throw RuntimeException("HLS terenkripsi (DRM) belum didukung")
+            throw RuntimeException(tr("HLS terenkripsi (DRM) belum didukung", "Encrypted HLS (DRM) is not supported"))
         }
         var mapUrl: String? = null
         val items = mutableListOf<HlsItem>()
@@ -1038,7 +1039,7 @@ object Engine {
         val mu = mapUrl
         val hadMap = mu != null
         if (mu != null) items.add(0, HlsItem(mu, null, -1))
-        if (items.isEmpty()) throw RuntimeException("Playlist tanpa segmen")
+        if (items.isEmpty()) throw RuntimeException(tr("Playlist tanpa segmen", "Playlist has no segments"))
         task.totalSize = 0 // akan diisi dari ukuran segmen
 
         // Panjang segmen: dari playlist bila fixed, sisanya HEAD paralel -> offset penulisan
@@ -1064,7 +1065,7 @@ object Engine {
             }
         }
         headLatch.await()
-        if (lens.any { it <= 0 }) throw RuntimeException("Gagal membaca ukuran segmen HLS")
+        if (lens.any { it <= 0 }) throw RuntimeException(tr("Gagal membaca ukuran segmen HLS", "Could not read HLS segment sizes"))
         val total = lens.sum()
         val offsets = LongArray(items.size)
         var acc = 0L
@@ -1146,8 +1147,8 @@ object Engine {
             return
         }
         fatal.get()?.let { throw it }
-        if (written.get() < items.size) throw RuntimeException("Tidak semua segmen HLS terunduh (${written.get()}/${items.size})")
-        if (part.length() != total) throw RuntimeException("Ukuran akhir HLS salah (${part.length()}/$total)")
+        if (written.get() < items.size) throw RuntimeException(tr("Tidak semua segmen HLS terunduh", "Not all HLS segments were downloaded") + " (${written.get()}/${items.size})")
+        if (part.length() != total) throw RuntimeException(tr("Ukuran akhir HLS salah", "Wrong final HLS size") + " (${part.length()}/$total)")
 
         // Nama file & finalisasi
         val base = mediaUrl.substringBefore('?').substringAfterLast('/').substringBefore('.')
@@ -1198,14 +1199,14 @@ object Engine {
             val metaBytes = when {
                 url.startsWith("file://", true) -> {
                     val f = File(URI(url))
-                    if (!f.exists()) throw RuntimeException("Berkas .torrent tidak ditemukan: $url")
-                    if (f.length() > META_CAP) throw RuntimeException("Berkas .torrent terlalu besar (>$META_CAP byte)")
+                    if (!f.exists()) throw RuntimeException(tr("Berkas .torrent tidak ditemukan: ", ".torrent file not found: ") + url)
+                    if (f.length() > META_CAP) throw RuntimeException(tr("Berkas .torrent terlalu besar", ".torrent file too large") + " (>$META_CAP B)")
                     f.readBytes()
                 }
                 url.startsWith("http://", true) || url.startsWith("https://", true) -> {
                     val c = openHttp(url)
                     try {
-                        if (c.responseCode !in 200..299) throw RuntimeException("HTTP ${c.responseCode} saat mengambil .torrent")
+                        if (c.responseCode !in 200..299) throw RuntimeException("HTTP ${c.responseCode}: " + tr("gagal mengambil .torrent", "could not fetch the .torrent"))
                         val len = c.contentLengthLong
                         if (len in 1..META_CAP) {
                             c.inputStream.use { it.readBytes() }
@@ -1217,7 +1218,7 @@ object Engine {
                                 while (true) {
                                     val n = ins.read(buf)
                                     if (n <= 0) break
-                                    if (out.size() + n > META_CAP) throw RuntimeException("Berkas .torrent terlalu besar (>$META_CAP byte)")
+                                    if (out.size() + n > META_CAP) throw RuntimeException(tr("Berkas .torrent terlalu besar", ".torrent file too large") + " (>$META_CAP B)")
                                     out.write(buf, 0, n)
                                 }
                             }
@@ -1227,8 +1228,8 @@ object Engine {
                 }
                 else -> {
                     val f = File(url)
-                    if (!f.exists()) throw RuntimeException("Berkas .torrent tidak ditemukan: $url")
-                    if (f.length() > META_CAP) throw RuntimeException("Berkas .torrent terlalu besar (>$META_CAP byte)")
+                    if (!f.exists()) throw RuntimeException(tr("Berkas .torrent tidak ditemukan: ", ".torrent file not found: ") + url)
+                    if (f.length() > META_CAP) throw RuntimeException(tr("Berkas .torrent terlalu besar", ".torrent file too large") + " (>$META_CAP B)")
                     f.readBytes()
                 }
             }
@@ -1304,7 +1305,7 @@ object Engine {
             return
         }
         if (part.length() != info.totalLength) {
-            throw RuntimeException("Ukuran akhir torrent salah (${part.length()}/${info.totalLength})")
+            throw RuntimeException(tr("Ukuran akhir torrent salah", "Wrong final torrent size") + " (${part.length()}/${info.totalLength})")
         }
         runCatching { announcePeers(announceUrls, info.infoHash, peerId, info.totalLength, 0L, "completed") }
         task.transientDone = info.totalLength
@@ -1322,7 +1323,7 @@ object Engine {
     private fun saveTreeToDownloads(task: DownloadTask, part: File, info: TorrentInfo): String {
         val folder = (task.fileName.ifBlank { info.name }).take(120)
             .replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_")
-        if (info.fileEntries.isEmpty()) throw RuntimeException("Torrent multi-berkas tanpa daftar berkas")
+        if (info.fileEntries.isEmpty()) throw RuntimeException(tr("Torrent multi-berkas tanpa daftar berkas", "Multi-file torrent without a file list"))
         val entries = info.fileEntries.map { it.copy(mime = guessMime(it.relPath)) }
         return P.storeTree(folder, categoryFor(folder), entries, part)
     }
@@ -1339,16 +1340,16 @@ object Engine {
         val errs = mutableListOf<String>()
         if (urls.isNotEmpty()) {
             runCatching { announcePeers(urls, infoHash, peerId, 0L, 0L, event) }
-                .onFailure { errs += it.message ?: "tracker gagal" }
+                .onFailure { errs += it.message ?: tr("tracker gagal", "tracker failed") }
                 .getOrNull()?.forEach { all.putIfAbsent("${it.host}:${it.port}", it) }
         }
         if (all.size < ENOUGH_PEERS && !cancel.get()) {
             runCatching { Dht.getPeers(infoHash, peerId, cancel, seedNodes = info?.seedNodes ?: emptyList()) }
-                .onFailure { errs += it.message ?: "DHT gagal" }
+                .onFailure { errs += it.message ?: tr("DHT gagal", "DHT failed") }
                 .getOrNull()?.forEach { all.putIfAbsent("${it.host}:${it.port}", it) }
         }
         Log.i(TAG, "torrent: ${all.size} peer terkumpul (tracker ${urls.size}, event='$event')")
-        if (all.isEmpty()) throw RuntimeException(errs.joinToString("; ").ifBlank { "Tidak ada peer" })
+        if (all.isEmpty()) throw RuntimeException(errs.joinToString("; ").ifBlank { tr("Tidak ada peer", "No peers") })
         return all.values.toList()
     }
 
@@ -1386,7 +1387,7 @@ object Engine {
         for (t in threads) t.join(maxOf(1L, deadline - System.currentTimeMillis()))
         val snapshot = synchronized(all) { all.toList() }
         if (snapshot.isEmpty()) {
-            throw RuntimeException("Tracker tidak memberi peer" + (lastErr.get()?.let { ": $it" } ?: ""))
+            throw RuntimeException(tr("Tracker tidak memberi peer", "Trackers returned no peers") + (lastErr.get()?.let { ": $it" } ?: ""))
         }
         return snapshot
     }

@@ -327,7 +327,7 @@ object Magnet {
                 "xt" -> {
                     if (!dec.startsWith("urn:btih:", true)) {
                         throw IllegalArgumentException(
-                            if (dec.startsWith("urn:btmh:", true)) "Magnet v2 (btmh) belum didukung di versi ini"
+                            if (dec.startsWith("urn:btmh:", true)) tr("Magnet v2 (btmh) belum didukung di versi ini", "Magnet v2 (btmh) is not supported yet")
                             else "'xt' bukan urn:btih:"
                         )
                     }
@@ -346,7 +346,7 @@ object Magnet {
                 }
             }
         }
-        val ih = infoHash ?: throw IllegalArgumentException("Magnet tanpa xt=urn:btih:")
+        val ih = infoHash ?: throw IllegalArgumentException(tr("Magnet tanpa xt=urn:btih:", "Magnet link without xt=urn:btih:"))
         return Link(ih, name?.take(200), trackers.distinct())
     }
 
@@ -654,7 +654,7 @@ object TorrentClient {
         result?.let { return it }
         if (cancel.get()) throw RuntimeException("Dibatalkan")
         throw RuntimeException(
-            "Tidak ada peer yang bisa memberi metadata (BEP 9, ${tried.size} peer dicoba)" +
+            tr("Tidak ada peer yang bisa memberi metadata (BEP 9, ${tried.size} peer dicoba)", "No peer could provide the metadata (BEP 9, ${tried.size} peers tried)") +
                 (lastErr?.let { ": $it" } ?: "")
         )
     }
@@ -951,8 +951,8 @@ object TorrentClient {
                                             if (tries >= BAD_PIECE_LIMIT) {
                                                 fatal.set(
                                                     RuntimeException(
-                                                        "Piece ${claimed + 1} gagal verifikasi ${BAD_PIECE_LIMIT}x — " +
-                                                            "torrent korup atau peer jahat"
+                                                        tr("Piece ${claimed + 1} gagal verifikasi ${BAD_PIECE_LIMIT}x — torrent korup atau peer jahat",
+                                                            "Piece ${claimed + 1} failed verification ${BAD_PIECE_LIMIT}x — corrupt torrent or malicious peers")
                                                     )
                                                 )
                                             } else if (strikes >= PEER_STRIKES) {
@@ -1002,8 +1002,8 @@ object TorrentClient {
                     lastBytes = cur; lastProgressAt = System.currentTimeMillis()
                 } else if (System.currentTimeMillis() - lastProgressAt > STALL_LIMIT_MS) {
                     throw RuntimeException(
-                        "Unduhan torrent macet: tidak ada data masuk selama ${STALL_LIMIT_MS / 60000} menit — " +
-                            "peer yang tersedia tidak punya piece yang dibutuhkan"
+                        tr("Unduhan torrent macet: tidak ada data masuk selama ${STALL_LIMIT_MS / 60000} menit — peer yang tersedia tidak punya piece yang dibutuhkan",
+                            "Torrent download stalled: no data for ${STALL_LIMIT_MS / 60000} minutes — available peers lack the needed pieces")
                     )
                 }
                 // pasang koneksi baru selama di bawah batas dan masih ada peer
@@ -1031,7 +1031,7 @@ object TorrentClient {
                         emptyAnnounces++
                         if (emptyAnnounces >= 8) {
                             throw RuntimeException(
-                                "Tidak ada peer/seed yang merespons torrent ini (seed kosong atau tracker mati)"
+                                tr("Tidak ada peer/seed yang merespons torrent ini (seed kosong atau tracker mati)", "No peer or seed responded to this torrent (no seeds or trackers down)")
                             )
                         }
                         sleepCancel(3_000)

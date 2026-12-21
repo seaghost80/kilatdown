@@ -3,6 +3,7 @@
 
 package com.kilatdown.desktop
 
+import com.kilatdown.tr
 import com.kilatdown.Guard
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -117,8 +118,8 @@ object Jembatan {
         val ditolak = Aksi.lastBlocked
         val pesan = when {
             ditolak > 0 && n == 0 -> Guard.MESSAGE
-            n == 0 -> "Sudah ada di antrian KilatDown"
-            else -> "$n unduhan ditambahkan ke KilatDown"
+            n == 0 -> tr("Sudah ada di antrian KilatDown", "Already in the KilatDown queue")
+            else -> tr("$n unduhan ditambahkan ke KilatDown", "$n downloads added to KilatDown")
         }
         if (n > 0) onDitambah?.invoke(n, namaAman(j.optString("nama")) ?: urls.first())
         kirim(ex, 200, JSONObject().put("ditambah", n).put("ditolak", ditolak).put("pesan", pesan))
@@ -151,6 +152,6 @@ object Jembatan {
     }
 
     /** Untuk pemeriksaan di layar setelan. */
-    fun ringkasan(): String = port?.let { "Aktif di 127.0.0.1:$it" }
-        ?: if (aktif) "Tidak bisa mulai (port ${PORTS.first}-${PORTS.last} terpakai)" else "Nonaktif"
+    fun ringkasan(): String = port?.let { tr("Aktif di ", "Active on ") + "127.0.0.1:$it" }
+        ?: if (aktif) tr("Tidak bisa mulai (port ${PORTS.first}-${PORTS.last} terpakai)", "Could not start (ports ${PORTS.first}-${PORTS.last} in use)") else tr("Nonaktif", "Off")
 }

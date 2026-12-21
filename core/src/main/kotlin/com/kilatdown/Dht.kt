@@ -96,7 +96,7 @@ object Dht {
             (resp["nodes"] as? ByteArray)?.let { addNodes(it) }
         }
         if (peers.isEmpty()) {
-            throw RuntimeException("DHT tidak menemukan peer untuk torrent ini (bootstrap tak terjangkau / swarm kosong)")
+            throw RuntimeException(tr("DHT tidak menemukan peer untuk torrent ini (bootstrap tak terjangkau / swarm kosong)", "DHT found no peers for this torrent (bootstrap unreachable or empty swarm)"))
         }
         return peers.values.take(maxPeers).toList()
     }

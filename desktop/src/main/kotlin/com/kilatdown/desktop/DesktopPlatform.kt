@@ -3,6 +3,7 @@
 
 package com.kilatdown.desktop
 
+import com.kilatdown.tr
 import com.kilatdown.MediaSniff
 import com.kilatdown.MuxResult
 import com.kilatdown.Platform
@@ -137,7 +138,7 @@ class DesktopPlatform(private val onQueue: () -> Unit) : Platform {
     }
 
     override fun mux(video: File, audio: File, outDir: File, baseName: String): MuxResult {
-        val ff = Ffmpeg.path ?: throw RuntimeException("ffmpeg tidak terpasang")
+        val ff = Ffmpeg.path ?: throw RuntimeException(tr("ffmpeg tidak terpasang", "ffmpeg is not installed"))
         val vWebm = mimeOf(video, true)?.contains("webm") == true
         val ext = if (vWebm) "webm" else "mkv"
         val out = File(outDir, "$baseName._mux.$ext")
@@ -149,7 +150,7 @@ class DesktopPlatform(private val onQueue: () -> Unit) : Platform {
         val msg = p.inputStream.bufferedReader().readText()
         if (p.waitFor() != 0 || !out.exists() || out.length() == 0L) {
             out.delete()
-            throw RuntimeException("ffmpeg gagal: ${msg.take(200)}")
+            throw RuntimeException(tr("ffmpeg gagal: ", "ffmpeg failed: ") + msg.take(200))
         }
         return MuxResult(out, ext)
     }

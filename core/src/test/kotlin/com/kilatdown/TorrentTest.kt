@@ -164,7 +164,7 @@ class TorrentTest {
                 if (t.status == Status.ERROR) { err = t.error; latch.countDown() }
             }
             assertTrue(latch.await(30, TimeUnit.SECONDS), "task magnet tanpa DHT hidup harus ERROR")
-            assertTrue(err!!.contains("DHT tidak menemukan peer"), "pesan: $err")
+            assertTrue(err!!.contains(tr("DHT tidak menemukan peer", "DHT found no peers")), "pesan: $err")
         } finally {
             Dht.bootstrapHosts = old
         }

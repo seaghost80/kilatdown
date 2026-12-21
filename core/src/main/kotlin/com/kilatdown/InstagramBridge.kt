@@ -38,12 +38,14 @@ object InstagramBridge {
     /** Semua media di postingan; satu item untuk Reels/foto, banyak untuk carousel. */
     fun extract(url: String): List<Item> {
         val code = shortcode(url) ?: shortcode(resolveShare(url))
-            ?: throw RuntimeException("Tautan Instagram ini bukan postingan/Reels (Story & profil belum didukung)")
+            ?: throw RuntimeException(tr("Tautan Instagram ini bukan postingan/Reels (Story & profil belum didukung)", "This Instagram link is not a post or Reel (Stories and profiles are not supported)"))
         val html = fetch("https://www.instagram.com/p/$code")
         val media = findMedia(html)
             ?: throw RuntimeException(
-                "Instagram tidak memberi data postingan ini: akun privat, perlu login, " +
-                    "atau sedang dibatasi. Coba lagi beberapa menit lagi."
+                tr("Instagram tidak memberi data postingan ini: akun privat, perlu login, " +
+                    "atau sedang dibatasi. Coba lagi beberapa menit lagi.",
+                    "Instagram did not return this post: private account, login required, " +
+                    "or rate-limited. Try again in a few minutes.")
             )
         return items(media, code)
     }
@@ -68,10 +70,10 @@ object InstagramBridge {
                 val it = carousel.optJSONObject(i) ?: continue
                 itemOf(it, "$base ${i + 1}")?.let(out::add)
             }
-            if (out.isEmpty()) throw RuntimeException("Carousel ini tak berisi media yang bisa diunduh")
+            if (out.isEmpty()) throw RuntimeException(tr("Carousel ini tak berisi media yang bisa diunduh", "This carousel has no downloadable media"))
             return out
         }
-        return listOf(itemOf(media, base) ?: throw RuntimeException("Postingan ini tak berisi video/foto yang bisa diunduh"))
+        return listOf(itemOf(media, base) ?: throw RuntimeException(tr("Postingan ini tak berisi video/foto yang bisa diunduh", "This post has no downloadable video or photo")))
     }
 
     private fun itemOf(m: JSONObject, name: String): Item? {
@@ -158,9 +160,9 @@ object InstagramBridge {
             val code = c.responseCode
             val finalPath = c.url.path
             if (finalPath.startsWith("/accounts/login") || finalPath == "/")
-                throw RuntimeException("Instagram meminta login (batas akses tanpa akun tercapai). Coba lagi nanti.")
-            if (code == 404) throw RuntimeException("Postingan Instagram tidak ditemukan (dihapus atau tautan salah)")
-            if (code !in 200..299) throw RuntimeException("Instagram menjawab HTTP $code")
+                throw RuntimeException(tr("Instagram meminta login (batas akses tanpa akun tercapai). Coba lagi nanti.", "Instagram asks for a login (anonymous access limit reached). Try again later."))
+            if (code == 404) throw RuntimeException(tr("Postingan Instagram tidak ditemukan (dihapus atau tautan salah)", "Instagram post not found (deleted or wrong link)"))
+            if (code !in 200..299) throw RuntimeException(tr("Instagram menjawab", "Instagram answered") + " HTTP $code")
             return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
         } finally { c.disconnect() }
     }

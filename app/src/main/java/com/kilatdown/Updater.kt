@@ -138,7 +138,7 @@ object Updater {
 
     /** Ambil sampai 3 butir daftar dari catatan rilis (markdown) sebagai ringkasan banner. */
     private fun summarize(body: String): String =
-        body.lines().map { it.trim() }
+        releaseNotesFor(body).lines().map { it.trim() }
             .filter { it.startsWith("- ") || it.startsWith("* ") }
             .take(3)
             .joinToString("\n") { "• " + it.drop(2).replace("**", "").replace("`", "") }
@@ -174,8 +174,8 @@ object Updater {
                 }
             }
             if (info.apkSize > 0 && part.length() != info.apkSize)
-                throw RuntimeException("Ukuran berkas tidak cocok (${part.length()} ≠ ${info.apkSize})")
-            if (!part.renameTo(dest)) throw RuntimeException("Gagal menyimpan berkas pembaruan")
+                throw RuntimeException(tr("Ukuran berkas tidak cocok", "File size mismatch") + " (${part.length()} ≠ ${info.apkSize})")
+            if (!part.renameTo(dest)) throw RuntimeException(tr("Gagal menyimpan berkas pembaruan", "Could not save the update file"))
             return dest
         } finally {
             conn.disconnect()

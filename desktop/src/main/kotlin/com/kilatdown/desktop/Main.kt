@@ -43,7 +43,7 @@ fun main(args: Array<String>) {
     // `KilatDown <url> [url…]`: tambahkan langsung (dipakai pintasan "Buka dengan" / skrip)
     args.filter { it.startsWith("http://") || it.startsWith("https://") }.takeIf { it.isNotEmpty() }?.let {
         val n = Aksi.tambah(it.joinToString("\n"), null)
-        if (Aksi.lastBlocked > 0) k.pesan = Guard.MESSAGE else if (n > 0) k.pesan = "$n unduhan ditambahkan"
+        if (Aksi.lastBlocked > 0) k.pesan = Guard.MESSAGE else if (n > 0) k.pesan = tr("$n unduhan ditambahkan", "$n downloads added")
     }
     Runtime.getRuntime().addShutdownHook(Thread { runCatching { Jembatan.henti(); Antrian.tutup() } })
 
@@ -71,8 +71,8 @@ fun main(args: Array<String>) {
         DisposableEffect(Unit) {
             Antrian.onFinished = { t ->
                 if (adaTray) trayState.sendNotification(
-                    if (t.status == Status.DONE) Notification("Unduhan selesai", namaTampil(t), Notification.Type.Info)
-                    else Notification("Unduhan gagal", namaTampil(t) + (t.error?.let { "\n$it" } ?: ""), Notification.Type.Warning)
+                    if (t.status == Status.DONE) Notification(tr("Unduhan selesai", "Download finished"), namaTampil(t), Notification.Type.Info)
+                    else Notification(tr("Unduhan gagal", "Download failed"), namaTampil(t) + (t.error?.let { "\n$it" } ?: ""), Notification.Type.Warning)
                 )
             }
             onDispose { Antrian.onFinished = null }
@@ -81,9 +81,9 @@ fun main(args: Array<String>) {
         // Unduhan kiriman ekstensi browser: kabari lewat tray + pesan di jendela
         DisposableEffect(Unit) {
             Jembatan.onDitambah = { n, nama ->
-                SwingUtilities.invokeLater { k.pesan = if (n == 1) "Dari browser: $nama" else "$n unduhan dari browser" }
-                if (adaTray) trayState.sendNotification(Notification("Unduhan dari browser",
-                    if (n == 1) nama else "$n unduhan ditambahkan", Notification.Type.Info))
+                SwingUtilities.invokeLater { k.pesan = if (n == 1) tr("Dari browser: ", "From the browser: ") + nama else tr("$n unduhan dari browser", "$n downloads from the browser") }
+                if (adaTray) trayState.sendNotification(Notification(tr("Unduhan dari browser", "Downloads from the browser"),
+                    if (n == 1) nama else tr("$n unduhan ditambahkan", "$n downloads added"), Notification.Type.Info))
             }
             onDispose { Jembatan.onDitambah = null }
         }
@@ -94,14 +94,14 @@ fun main(args: Array<String>) {
             tooltip = "KilatDown",
             onAction = { tampil = true },
             menu = {
-                Item("Tampilkan KilatDown", onClick = { tampil = true })
-                Item("Tambah URL dari papan klip", onClick = {
+                Item(tr("Tampilkan KilatDown", "Show KilatDown"), onClick = { tampil = true })
+                Item(tr("Tambah URL dari papan klip", "Add URL from the clipboard"), onClick = {
                     tampil = true
                     k.dialog = Dialog.Tambah(Sistem.bacaPapanKlip()?.trim()?.takeIf { it.startsWith("http") } ?: "")
                 })
                 Separator()
-                Item("Lanjutkan semua", onClick = { Antrian.lanjutSemua() })
-                Item("Jeda semua", onClick = { Antrian.jedaSemua() })
+                Item(tr("Lanjutkan semua", "Resume all"), onClick = { Antrian.lanjutSemua() })
+                Item(tr("Jeda semua", "Pause all"), onClick = { Antrian.jedaSemua() })
                 Separator()
                 Item("Keluar", onClick = { keluar() })
             }
@@ -113,8 +113,8 @@ fun main(args: Array<String>) {
                 // Unduhan masih jalan dan ada tray: sembunyikan saja, unduhan tetap berlanjut
                 if (adaTray && Antrian.adaYangJalan()) {
                     tampil = false
-                    trayState.sendNotification(Notification("KilatDown tetap berjalan",
-                        "Unduhan berlanjut di latar. Klik ikon tray untuk membuka.", Notification.Type.None))
+                    trayState.sendNotification(Notification(tr("KilatDown tetap berjalan", "KilatDown keeps running"),
+                        tr("Unduhan berlanjut di latar. Klik ikon tray untuk membuka.", "Downloads continue in the background. Click the tray icon to open."), Notification.Type.None))
                 } else keluar()
             },
             visible = tampil,

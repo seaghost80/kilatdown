@@ -17,7 +17,8 @@ import java.net.URL
  * sesudah redirect, supaya tautan pendek yang mengarah ke sana ikut tertolak.
  */
 object Guard {
-    const val MESSAGE = "Konten Layar Rumah dilindungi dan tidak bisa diunduh lewat KilatDown"
+    val MESSAGE get() = tr("Konten Layar Rumah dilindungi dan tidak bisa diunduh lewat KilatDown",
+        "Layar Rumah content is protected and cannot be downloaded with KilatDown")
 
     private val blockedDomains = listOf("layarrumah.stream")
 

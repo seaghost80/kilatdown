@@ -273,6 +273,12 @@ object TaskStore {
 }
 
 /** Kategori folder otomatis (ala IDM categories) berdasarkan ekstensi. */
+/** Label kategori untuk layar (nama FOLDER tetap bahasa Indonesia agar berkas lama tak terpecah). */
+fun categoryLabel(cat: String): String = if (I18n.indonesian) (if (cat == "CitraDisk") "Citra disk" else cat) else when (cat) {
+    "Arsip" -> "Archives"; "Dokumen" -> "Documents"; "Aplikasi" -> "Apps"; "Gambar" -> "Images"
+    "CitraDisk" -> "Disk images"; "Lainnya" -> "Other"; else -> cat
+}
+
 fun categoryFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
     "mp4", "mkv", "avi", "mov", "webm", "flv", "3gp", "m4v", "ts", "wmv" -> "Video"
     "mp3", "m4a", "aac", "flac", "ogg", "wav", "opus" -> "Audio"

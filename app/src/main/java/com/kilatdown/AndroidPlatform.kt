@@ -46,10 +46,10 @@ class AndroidPlatform(private val ctx: Context) : Platform {
             put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/KilatDown/$category")
         }
         val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw RuntimeException("Gagal membuat entri MediaStore")
+            ?: throw RuntimeException(tr("Gagal membuat entri MediaStore", "Could not create the MediaStore entry"))
         ctx.contentResolver.openOutputStream(uri)?.use { out ->
             source.inputStream().use { it.copyTo(out, 128 * 1024) }
-        } ?: throw RuntimeException("Gagal menulis file")
+        } ?: throw RuntimeException(tr("Gagal menulis file", "Could not write the file"))
         source.delete()
         return uri.toString()
     }
@@ -67,7 +67,7 @@ class AndroidPlatform(private val ctx: Context) : Platform {
                     put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
                 }
                 val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw RuntimeException("Gagal membuat entri MediaStore")
+                    ?: throw RuntimeException(tr("Gagal membuat entri MediaStore", "Could not create the MediaStore entry"))
                 ctx.contentResolver.openOutputStream(uri)?.use { os ->
                     raf.seek(e.offset)
                     val buf = ByteArray(1 shl 20)
@@ -78,7 +78,7 @@ class AndroidPlatform(private val ctx: Context) : Platform {
                         os.write(buf, 0, n)
                         left -= n
                     }
-                } ?: throw RuntimeException("Gagal menulis file")
+                } ?: throw RuntimeException(tr("Gagal menulis file", "Could not write the file"))
             }
         }
         source.delete()

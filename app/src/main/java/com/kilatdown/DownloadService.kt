@@ -248,7 +248,7 @@ class DownloadService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Menyiapkan unduhan…")
+            .setContentText(tr("Menyiapkan unduhan…", "Preparing downloads…"))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(pi)
@@ -270,7 +270,7 @@ class DownloadService : Service() {
         }
         val n = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle("${active.size} unduhan aktif")
+            .setContentTitle(tr("${active.size} unduhan aktif", "${active.size} active downloads"))
             .setContentText(text)
             .setProgress(100, pct, first.totalSize <= 0)
             .setOngoing(true)
