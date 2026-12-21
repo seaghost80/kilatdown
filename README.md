@@ -19,7 +19,7 @@
 
 ---
 
-> The app's interface is currently in Indonesian. An English interface is planned.
+> The interface is in English by default and switches to Indonesian when the device language is Indonesian (from 0.7.1; 0.7.0 and older are Indonesian only).
 
 ## The story
 
