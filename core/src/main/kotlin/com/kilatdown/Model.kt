@@ -42,6 +42,12 @@ class Segment(val index: Int, val start: Long, val end: Long, var done: Long = 0
     }
 }
 
+/** Satu sub-unduh di bilah gabungan; [size] = perkiraan ukuran sebelum sub-nya berjalan. */
+class LanePart(val size: Long) {
+    @Volatile var sub: DownloadTask? = null
+    @Volatile var complete = false
+}
+
 class DownloadTask(
     val id: String = UUID.randomUUID().toString(),
     var url: String,
@@ -75,8 +81,11 @@ class DownloadTask(
     /** Jumlah jalur koneksi (bagian bilah ala IDM); 0 = unduhan tak berpotongan. */
     var lanes: Int = 0
 
-    /** Sub-unduh yang sedang jalan (YouTube video/audio terpisah): bilahnya meminjam jalur sub ini. */
-    @Volatile var laneSource: DownloadTask? = null
+    /** Sub-unduh berurutan (YouTube: video lalu audio) yang digambar sebagai SATU bilah. */
+    @Volatile var laneParts: List<LanePart>? = null
+
+    /** Tahap yang sedang dikerjakan selain mengunduh (mis. menggabungkan); transien. */
+    @Volatile var phase: String? = null
 
     /** Jalur tempat chunk berada: berkas dibagi rata jadi [n] bagian menurut offset. */
     fun laneOf(c: Chunk, n: Int = lanes): Int =
@@ -84,7 +93,7 @@ class DownloadTask(
 
     /** Progres 0..1 tiap jalur koneksi, atau null bila tak bisa dibagi (ukuran tak diketahui, satu koneksi). */
     fun laneProgress(): FloatArray? {
-        laneSource?.let { return it.laneProgress() }
+        laneParts?.let { return partsProgress(it) }
         val n = lanes
         if (n < 2 || totalSize <= 0) return null
         val done = LongArray(n); val len = LongArray(n)
@@ -110,6 +119,40 @@ class DownloadTask(
             pos = end + 1
         }
         return true
+    }
+
+    /** Bilah gabungan: semua sub dijajarkan berurutan, lalu dibagi rata jadi n jalur. */
+    private fun partsProgress(parts: List<LanePart>): FloatArray? {
+        val n = parts.mapNotNull { it.sub?.lanes?.takeIf { l -> l >= 2 } }.maxOrNull() ?: return null
+        val sizes = parts.map { p -> p.sub?.totalSize?.takeIf { it > 0 } ?: p.size }
+        if (sizes.any { it <= 0 }) return null
+        val total = sizes.sum().toDouble()
+        val done = DoubleArray(n)
+        // tambahkan rentang terisi [a, a+len) ke jalur-jalur yang dilintasinya
+        fun isi(a: Long, len: Long) {
+            if (len <= 0) return
+            var s = a.toDouble(); val e = (a + len).toDouble()
+            while (s < e) {
+                val l = ((s / total) * n).toInt().coerceIn(0, n - 1)
+                val batas = minOf(e, (l + 1) * total / n)
+                done[l] += batas - s
+                if (batas <= s) break
+                s = batas
+            }
+        }
+        var off = 0L
+        parts.forEachIndexed { i, p ->
+            val sub = p.sub
+            when {
+                p.complete -> isi(off, sizes[i])
+                sub != null -> synchronized(sub.chunks) {
+                    sub.chunks.forEach { c -> if (c.end < UNKNOWN_CHUNK_END) isi(off + c.start, c.done.coerceAtMost(c.length)) }
+                }
+            }
+            off += sizes[i]
+        }
+        val laneLen = total / n
+        return FloatArray(n) { (done[it] / laneLen).toFloat().coerceIn(0f, 1f) }
     }
 
     fun partFile(): File =

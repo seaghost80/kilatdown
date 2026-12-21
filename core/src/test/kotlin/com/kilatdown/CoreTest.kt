@@ -65,10 +65,20 @@ class CoreTest {
         assertEquals(1f, p[0])
         assertTrue(p[7] in 0.45f..0.55f, "jalur 7 = ${p[7]}")
         assertTrue((1..6).all { p[it] == 0f })
-        // laneSource: bilah induk meminjam jalur sub-unduh
+        // bilah gabungan YouTube: video (t, 80 MB) + audio 20 MB yang sudah lengkap
         val induk = DownloadTask(url = "https://youtu.be/x", fileName = "")
-        induk.laneSource = t
-        assertEquals(8, induk.laneProgress()!!.size)
+        val bagV = LanePart(total).apply { sub = t }
+        val bagA = LanePart(20L shl 20)
+        induk.laneParts = listOf(bagV, bagA)
+        val g0 = induk.laneProgress()!!
+        assertEquals(8, g0.size)
+        assertEquals(0f, g0[7]) // audio belum mulai: ujung bilah kosong
+        bagA.complete = true
+        val g = induk.laneProgress()!!
+        assertEquals(1f, g[7]) // 100 MB / 8 = 12,5 MB per jalur; jalur 7 = 87,5..100 MB = audio penuh
+        // jalur gabungan 0 = 0..12,5 MB; video jalur 0 terisi s/d chunk ~11,7 MB
+        assertTrue(g[0] in 0.8f..1f, "jalur 0 = ${g[0]}")
+        assertTrue(g[1] < 0.1f, "jalur 1 = ${g[1]}")
         // roundtrip JSON menyimpan jumlah jalur (bilah tetap terbagi saat dijeda)
         assertEquals(8, DownloadTask.fromJson(t.toJson()).lanes)
     }

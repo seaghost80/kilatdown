@@ -701,14 +701,18 @@ object Engine {
             if (vt.get() > 0) vTot = vt.get()
             if (at.get() > 0) aTot = at.get()
             refreshParent()
+            // satu bilah untuk video+audio (tak kembali ke nol saat audio mulai)
+            val bagV = LanePart(vTot); val bagA = LanePart(aTot)
+            task.laneParts = listOf(bagV, bagA)
 
             // Pakai ulang sub-stream yang sudah lengkap dari run sebelumnya (resume hemat kuota)
             val rV = reuseTemp(task.id, "ytv", task.subVInfo)
             if (rV != null) {
-                temps.add(rV); vAcc = rV.length(); vTot = vAcc; refreshParent()
+                temps.add(rV); vAcc = rV.length(); vTot = vAcc; refreshParent(); bagV.complete = true
             } else {
+                task.phase = "Mengunduh video"
                 temps.add(downloadSub(pkg.videoUrl!!, maxConn, job, task, onChange, "ytv",
-                    onProgress = { acc, tot -> vAcc = acc; vTot = tot; refreshParent() }))
+                    onProgress = { acc, tot -> vAcc = acc; vTot = tot; refreshParent() }, lanePart = bagV))
                 vAcc = temps.last().length(); vTot = vAcc; refreshParent()
                 task.subVInfo = "$vAcc:$vTot"
                 Repo.touch(force = true)
@@ -716,10 +720,11 @@ object Engine {
             if (job.cancel.get()) { stopClean(task, job, onChange, temps); return }
             val rA = reuseTemp(task.id, "yta", task.subAInfo)
             if (rA != null) {
-                temps.add(rA); aAcc = rA.length(); aTot = aAcc; refreshParent()
+                temps.add(rA); aAcc = rA.length(); aTot = aAcc; refreshParent(); bagA.complete = true
             } else {
+                task.phase = "Mengunduh audio"
                 temps.add(downloadSub(pkg.audioUrl!!, maxConn, job, task, onChange, "yta",
-                    onProgress = { acc, tot -> aAcc = acc; aTot = tot; refreshParent() }))
+                    onProgress = { acc, tot -> aAcc = acc; aTot = tot; refreshParent() }, lanePart = bagA))
                 aAcc = temps.last().length(); aTot = aAcc; refreshParent()
                 task.subAInfo = "$aAcc:$aTot"
                 Repo.touch(force = true)
@@ -727,6 +732,9 @@ object Engine {
             if (job.cancel.get()) { stopClean(task, job, onChange, temps); return }
 
             val base = name?.ifBlank { null } ?: "youtube_video"
+            task.phase = "Menggabungkan video & audio…"
+            task.speedBps = 0.0
+            onChange(task)
             // v0.3c: merger MP4 manual (tanpa MediaMuxer) untuk pasangan mp4 progressif
             val tmpMerged = File(P.workDir, "$base._merged.mp4")
             val mergerRan = runCatching { Mp4Merger.mergeToMp4(temps[0], temps[1], tmpMerged) }
@@ -791,6 +799,8 @@ object Engine {
         } catch (e: Exception) {
             throw e
         } finally {
+            task.phase = null
+            task.laneParts = null
             temps.forEach { runCatching { it.delete() } }
         }
     }
@@ -823,18 +833,22 @@ object Engine {
         url: String, maxConn: Int, job: Job,
         parent: DownloadTask, onChange: (DownloadTask) -> Unit,
         prefix: String,
-        onProgress: ((Long, Long) -> Unit)? = null
+        onProgress: ((Long, Long) -> Unit)? = null,
+        lanePart: LanePart? = null
     ): File {
         val sub = DownloadTask(id = "$prefix-${parent.id}", url = url, fileName = "",
             headers = parent.headers, userAgent = parent.userAgent)
-        parent.laneSource = sub
-        try { runTask(sub, maxConn, job, { s ->
+        val bagian = lanePart ?: LanePart(-1).also { parent.laneParts = listOf(it) }
+        bagian.sub = sub
+        runTask(sub, maxConn, job, { s ->
             parent.speedBps = s.speedBps   // kecepatan live ke UI induk
-            onProgress?.invoke(s.partFile().length(), s.totalSize) // progres live induk
+            // byte yang SUDAH diunduh; panjang part file tak bisa dipakai (dipesan penuh sejak awal)
+            onProgress?.invoke(s.downloadedBytes, s.totalSize) // progres live induk
             onChange(parent)
-        }, finalize = false) } finally { parent.laneSource = null }
+        }, finalize = false)
         val f = sub.partFile()
         if (!f.exists() || f.length() <= 0) throw RuntimeException("Sub-unduh gagal untuk $url")
+        if (sub.status == Status.DONE) bagian.complete = true
         Log.i("KilatDown", "sub-unduh selesai: ${f.length()} B <- ${url.take(60)}")
         return f
     }

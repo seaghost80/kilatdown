@@ -145,8 +145,9 @@ fun keBaris(t: DownloadTask): Baris {
         else -> "—"
     }
     val ket = buildString {
-        append(labelStatus(t.status))
-        if (t.status == Status.RUNNING) {
+        val tahap = t.phase?.takeIf { t.status == Status.RUNNING }
+        append(tahap ?: labelStatus(t.status))
+        if (t.status == Status.RUNNING && (tahap == null || t.speedBps > 0)) {
             append(" · ").append(fmtSpeed(t.speedBps).ifEmpty { "…" })
             val sisa = t.totalSize - t.downloadedBytes
             if (t.speedBps > 0 && t.totalSize > 0 && sisa > 0) append(" · sisa ${fmtEta(sisa / t.speedBps)}")

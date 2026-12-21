@@ -78,7 +78,8 @@ class DownloadAdapter(
 
         // Kecepatan · sisa waktu (hanya saat berjalan) ikut baris status yang selebar penuh,
         // supaya tak berebut tempat dengan ukuran di baris atas
-        val rateText = if (t.status == Status.RUNNING) buildString {
+        val phase = t.phase?.takeIf { t.status == Status.RUNNING }
+        val rateText = if (t.status == Status.RUNNING && (phase == null || t.speedBps > 0)) buildString {
             append(fmtSpeed(t.speedBps).ifEmpty { "…" })
             val left = t.totalSize - t.downloadedBytes
             if (t.speedBps > 0 && t.totalSize > 0 && left > 0) append(" · sisa ${fmtEta(left / t.speedBps)}")
@@ -111,7 +112,7 @@ class DownloadAdapter(
 
         // Baris status berwarna
         holder.status.text = buildString {
-            append(statusLabel(ctx, t.status))
+            append(phase ?: statusLabel(ctx, t.status))
             if (rateText.isNotEmpty()) append(" · $rateText")
             if (t.scheduleAt != null && t.status == Status.QUEUED) {
                 val f = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
