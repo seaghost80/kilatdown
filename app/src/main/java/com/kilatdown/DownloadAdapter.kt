@@ -44,6 +44,7 @@ class DownloadAdapter(
         val rate: TextView = v.findViewById(R.id.rate)
         val status: TextView = v.findViewById(R.id.status)
         val progress: LinearProgressIndicator = v.findViewById(R.id.progress)
+        val lanes: LaneBar = v.findViewById(R.id.lanes)
         val btnMain: MaterialButton = v.findViewById(R.id.btnMain)
         val btnMore: MaterialButton = v.findViewById(R.id.btnMore)
         val btnFolder: MaterialButton = v.findViewById(R.id.btnFolder)
@@ -87,8 +88,14 @@ class DownloadAdapter(
         // Progres: disembunyikan bila selesai; indeterminate bila ukuran belum diketahui
         val showProgress = t.status == Status.RUNNING ||
             (t.status != Status.DONE && t.downloadedBytes > 0)
-        holder.progress.visibility = if (showProgress) View.VISIBLE else View.GONE
-        if (showProgress) {
+        // Bilah per koneksi (ala IDM) bila unduhan dipecah; selain itu bilah biasa
+        val laneProg = if (showProgress) t.laneProgress() else null
+        holder.lanes.visibility = if (laneProg != null) View.VISIBLE else View.GONE
+        if (laneProg != null) holder.lanes.set(laneProg,
+            ContextCompat.getColor(ctx, R.color.lane_track),
+            ContextCompat.getColor(ctx, if (t.status == Status.ERROR) R.color.st_error else R.color.progress))
+        holder.progress.visibility = if (showProgress && laneProg == null) View.VISIBLE else View.GONE
+        if (showProgress && laneProg == null) {
             val indet = t.totalSize <= 0 && t.status == Status.RUNNING
             if (holder.progress.isIndeterminate != indet) {
                 // LinearProgressIndicator menolak ganti mode saat terlihat

@@ -10,6 +10,11 @@ import java.util.UUID
 
 enum class Status { QUEUED, RUNNING, PAUSED, DONE, ERROR, CANCELED }
 
+/** Kualitas video bawaan (YouTube/HLS) bila pengguna tak memilih: 480p, supaya tak tanpa sadar
+ *  mengunduh 4K berukuran raksasa. "best" = tertinggi yang tersedia (pilihan sadar pengguna). */
+const val KUALITAS_BAWAAN = "480"
+const val KUALITAS_TERBAIK = "best"
+
 /** Batas sentinel untuk chunk/stream tanpa panjangknown. */
 const val UNKNOWN_CHUNK_END = Long.MAX_VALUE / 2
 
@@ -51,7 +56,7 @@ class DownloadTask(
     var userPaused: Boolean = false, // jeda eksplisit user (bukan karena proses mati)
     var subVInfo: String? = null,   // "panjang:total" sub-stream video (merge YouTube)
     var subAInfo: String? = null,   // idem sub-stream audio
-    var quality: String? = null,    // token kualitas: null=auto, "720", "audio", dst.
+    var quality: String? = null,    // token kualitas: "480", "audio", "best"; null = tertinggi (tugas lama)
     var scheduleAt: Long? = null,   // epoch ms mulai otomatis (scheduler); null = tanpa jadwal
     var headers: String? = null,    // baris "Nama: nilai" (cookie/auth) kustom per-task
     var userAgent: String? = null,  // UA kustom per-task (null = UA bawaan engine)
@@ -66,6 +71,29 @@ class DownloadTask(
         get() = maxOf(chunks.sumOf { it.done }, transientDone)
 
     var transientDone: Long = 0 // progres transien untuk jalur non-chunk (HLS); tidak dipersisten
+
+    /** Jumlah jalur koneksi (bagian bilah ala IDM); 0 = unduhan tak berpotongan. */
+    var lanes: Int = 0
+
+    /** Sub-unduh yang sedang jalan (YouTube video/audio terpisah): bilahnya meminjam jalur sub ini. */
+    @Volatile var laneSource: DownloadTask? = null
+
+    /** Jalur tempat chunk berada: berkas dibagi rata jadi [n] bagian menurut offset. */
+    fun laneOf(c: Chunk, n: Int = lanes): Int =
+        if (n <= 1 || totalSize <= 0) 0 else ((c.start.toDouble() / totalSize) * n).toInt().coerceIn(0, n - 1)
+
+    /** Progres 0..1 tiap jalur koneksi, atau null bila tak bisa dibagi (ukuran tak diketahui, satu koneksi). */
+    fun laneProgress(): FloatArray? {
+        laneSource?.let { return it.laneProgress() }
+        val n = lanes
+        if (n < 2 || totalSize <= 0) return null
+        val done = LongArray(n); val len = LongArray(n)
+        synchronized(chunks) {
+            if (chunks.size < 2 || chunks.any { it.end >= UNKNOWN_CHUNK_END }) return null
+            for (c in chunks) { val l = laneOf(c, n); done[l] += c.done.coerceAtMost(c.length); len[l] += c.length }
+        }
+        return FloatArray(n) { if (len[it] > 0) (done[it].toFloat() / len[it]).coerceIn(0f, 1f) else 1f }
+    }
 
     fun progress(): Float =
         if (totalSize > 0) (downloadedBytes.toFloat() / totalSize).coerceIn(0f, 1f) else 0f
@@ -102,6 +130,7 @@ class DownloadTask(
         put("repeatRule", repeatRule ?: JSONObject.NULL)
         put("nextRepeatAt", nextRepeatAt ?: JSONObject.NULL)
         put("torrentDone", torrentDone ?: JSONObject.NULL)
+        put("lanes", lanes)
         val arr = JSONArray(); chunks.forEach { arr.put(it.toJson()) }
         put("chunks", arr)
     }
@@ -130,6 +159,7 @@ class DownloadTask(
                 nextRepeatAt = o.optLong("nextRepeatAt", 0L).takeIf { it > 0 },
                 torrentDone = if (o.isNull("torrentDone")) null else o.optString("torrentDone", null)
             )
+            t.lanes = o.optInt("lanes", 0)
             val carr = o.optJSONArray("chunks")
             if (carr != null) {
                 for (i in 0 until carr.length()) t.chunks.add(Chunk.fromJson(carr.getJSONArray(i)))

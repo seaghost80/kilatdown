@@ -167,8 +167,9 @@ class MainActivity : AppCompatActivity() {
     private fun handleAddUrlIntent(intent: Intent?) {
         if (intent?.action != ACTION_ADD_URL) return
         val raw = intent.getStringExtra("url") ?: intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        // Extra opsional "quality": token numerik ("720") atau "audio"; selain itu = otomatis
-        val qExtra = intent.getStringExtra("quality")?.takeIf { it == "audio" || it.toIntOrNull() != null }
+        // Extra opsional "quality": token numerik ("720"), "audio" atau "best"; selain itu = 480p bawaan
+        val qExtra = intent.getStringExtra("quality")
+            ?.takeIf { it == "audio" || it == KUALITAS_TERBAIK || it.toIntOrNull() != null }
         val schedMs = intent.getStringExtra("schedule_ms")?.toLongOrNull()?.takeIf { it > 0 }
         val added = addUrlsFromText(raw, qExtra, schedMs)
         if (lastBlocked == 0 || added > 0)
@@ -195,7 +196,7 @@ class MainActivity : AppCompatActivity() {
         var added = 0
         lines.forEach { u ->
             if (u !in activeUrls) {
-                Repo.add(DownloadTask(url = u, fileName = "", quality = quality, scheduleAt = scheduleAt))
+                Repo.add(DownloadTask(url = u, fileName = "", quality = quality ?: KUALITAS_BAWAAN, scheduleAt = scheduleAt))
                 added++
             }
         }
@@ -426,11 +427,12 @@ class MainActivity : AppCompatActivity() {
         if (prefillUrl != null) editUrl.setText(prefillUrl)
         val spinQ = view.findViewById<Spinner>(R.id.spinQuality)
         val qLabels = arrayOf(
-            "Otomatis (terbaik)", "2160p", "1440p", "1080p", "720p", "480p", "360p", "Audio saja"
+            "Terbaik (bisa 4K, berkas besar)", "2160p", "1440p", "1080p", "720p", "480p", "360p", "Audio saja"
         )
         spinQ.adapter = android.widget.ArrayAdapter(
             this, android.R.layout.simple_spinner_dropdown_item, qLabels
         )
+        spinQ.setSelection(5) // bawaan 480p
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.add_title)
             .setView(view)
@@ -441,7 +443,7 @@ class MainActivity : AppCompatActivity() {
                 // Batch: satu URL per baris; lewati yang duplikat masih aktif
                 val qTok = when (spinQ.selectedItemPosition) {
                     1 -> "2160"; 2 -> "1440"; 3 -> "1080"; 4 -> "720"
-                    5 -> "480"; 6 -> "360"; 7 -> "audio"; else -> null
+                    5 -> "480"; 6 -> "360"; 7 -> "audio"; else -> KUALITAS_TERBAIK
                 }
                 val added = addUrlsFromText(editUrl.text.toString(), qTok)
                 if (added == 0) {

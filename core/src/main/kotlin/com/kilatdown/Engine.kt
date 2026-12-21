@@ -381,7 +381,18 @@ object Engine {
         val unknownStream = task.totalSize <= 0 && task.chunks.any { it.end >= UNKNOWN_CHUNK_END }
         val queue = LinkedBlockingQueue<Int>()
         synchronized(task.chunks) {
-            task.chunks.forEachIndexed { i, c ->
+            // Ala IDM: berkas dibagi rata per koneksi; antrean diselang-seling antarjalur
+            // (jalur0 chunk ke-1, jalur1 chunk ke-1, …) supaya tiap bagian terisi bersamaan.
+            task.lanes = if (!unknownStream && task.totalSize > 0 && task.chunks.size > 1)
+                minOf(maxConn, task.chunks.size) else 0
+            val perLane = HashMap<Int, Int>()
+            val key = task.chunks.indices.map { i ->
+                val l = task.laneOf(task.chunks[i])
+                (perLane.merge(l, 1, Int::plus)!! - 1) to l // (urutan di jalurnya, jalur)
+            }
+            val order = task.chunks.indices.sortedWith(compareBy({ key[it].first }, { key[it].second }))
+            order.forEach { i ->
+                val c = task.chunks[i]
                 val unfinished = if (unknownStream) c.end >= UNKNOWN_CHUNK_END else c.done < c.length
                 if (unfinished && !job.cancel.get()) queue.add(i)
             }
@@ -816,11 +827,12 @@ object Engine {
     ): File {
         val sub = DownloadTask(id = "$prefix-${parent.id}", url = url, fileName = "",
             headers = parent.headers, userAgent = parent.userAgent)
-        runTask(sub, maxConn, job, { s ->
+        parent.laneSource = sub
+        try { runTask(sub, maxConn, job, { s ->
             parent.speedBps = s.speedBps   // kecepatan live ke UI induk
             onProgress?.invoke(s.partFile().length(), s.totalSize) // progres live induk
             onChange(parent)
-        }, finalize = false)
+        }, finalize = false) } finally { parent.laneSource = null }
         val f = sub.partFile()
         if (!f.exists() || f.length() <= 0) throw RuntimeException("Sub-unduh gagal untuk $url")
         Log.i("KilatDown", "sub-unduh selesai: ${f.length()} B <- ${url.take(60)}")

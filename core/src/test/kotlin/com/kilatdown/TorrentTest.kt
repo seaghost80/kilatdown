@@ -571,6 +571,59 @@ class TorrentTest {
             seederA.close(); seederB.close()
         }
     }
+
+    /** Unduhan HTTP multi-koneksi: tiap jalur (bagian bilah ala IDM) terisi BERSAMAAN, bukan
+     *  berurutan dari depan, dan berkas hasilnya utuh. */
+    @Test fun httpTiapJalurTerisiBersamaan() {
+        val dir = tempDir("jalur-http")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val data = ByteArray(24 shl 20) { ((it * 31 + 7) % 251).toByte() }
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.createContext("/f.bin") { ex ->
+            val r = ex.requestHeaders.getFirst("Range")
+            var a = 0L; var b = data.size - 1L
+            if (r != null) {
+                val m = Regex("bytes=(\\d+)-(\\d*)").find(r)!!
+                a = m.groupValues[1].toLong(); m.groupValues[2].takeIf { it.isNotEmpty() }?.let { b = it.toLong() }
+                ex.responseHeaders.add("Content-Range", "bytes $a-$b/${data.size}")
+            }
+            ex.responseHeaders.add("Accept-Ranges", "bytes")
+            val len = b - a + 1
+            ex.sendResponseHeaders(if (r != null) 206 else 200, if (ex.requestMethod == "HEAD") -1 else len)
+            if (ex.requestMethod != "HEAD") runCatching {
+                ex.responseBody.use { os ->
+                    var pos = a
+                    while (pos <= b) { // diperlambat supaya keadaan di tengah jalan bisa diamati
+                        val n = minOf(65_536L, b - pos + 1).toInt()
+                        os.write(data, pos.toInt(), n); os.flush(); pos += n
+                        Thread.sleep(15)
+                    }
+                }
+            }
+            ex.close()
+        }
+        srv.start()
+        try {
+            val task = DownloadTask(url = "http://127.0.0.1:${srv.address.port}/f.bin", fileName = "f.bin")
+            val latch = CountDownLatch(1)
+            Engine.start(task, 8) { t -> if (t.status == Status.DONE || t.status == Status.ERROR) latch.countDown() }
+            var terbanyak = 0
+            while (latch.count > 0 && task.status != Status.DONE) {
+                if (task.progress() in 0.02f..0.25f) { // putaran pertama: 8 chunk pertama yang diambil
+                    val p = task.laneProgress()
+                    if (p != null) terbanyak = maxOf(terbanyak, p.count { it > 0f })
+                }
+                Thread.sleep(10)
+            }
+            assertTrue(latch.await(60, TimeUnit.SECONDS), "status=${task.status} err=${task.error}")
+            assertEquals(Status.DONE, task.status, task.error)
+            assertEquals(8, task.lanes)
+            assertTrue(terbanyak >= 6, "jalur yang terisi bersamaan di tengah unduhan: $terbanyak dari 8")
+            assertContentEquals(data, File(task.savedPath!!).readBytes())
+        } finally { srv.stop(0) }
+    }
 }
 
 // ---------- platform uji ----------

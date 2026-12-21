@@ -111,7 +111,26 @@ data class Baris(
     val id: String, val nama: String, val kategori: String, val status: Status,
     val ukuran: String, val keterangan: String, val progres: Float, val tampilProgres: Boolean,
     val tanpaUkuran: Boolean, val savedPath: String?, val url: String,
+    val jalur: List<Float>? = null, // progres per koneksi (bilah ala IDM); null = bilah biasa
 )
+
+/** Bilah progres ala IDM: satu bagian per koneksi, tiap bagian terisi sendiri-sendiri. */
+@Composable
+private fun BilahJalur(jalur: List<Float>, warna: Color, jejak: Color) {
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+        val n = jalur.size
+        val celah = (if (n > 24) 1.dp else 2.dp).toPx()
+        val w = (size.width - celah * (n - 1)) / n
+        val sudut = androidx.compose.ui.geometry.CornerRadius(1.5.dp.toPx())
+        jalur.forEachIndexed { i, f ->
+            val x = i * (w + celah)
+            drawRoundRect(jejak, androidx.compose.ui.geometry.Offset(x, 0f),
+                androidx.compose.ui.geometry.Size(w, size.height), sudut)
+            if (f > 0f) drawRoundRect(warna, androidx.compose.ui.geometry.Offset(x, 0f),
+                androidx.compose.ui.geometry.Size(w * f, size.height), sudut)
+        }
+    }
+}
 
 private fun labelStatus(s: Status) = when (s) {
     Status.QUEUED -> "Antre"; Status.RUNNING -> "Mengunduh"; Status.PAUSED -> "Dijeda"
@@ -141,6 +160,7 @@ fun keBaris(t: DownloadTask): Baris {
         t.id, namaTampil(t), kategoriTugas(t), t.status, ukuran, ket, t.progress(),
         t.status == Status.RUNNING || (t.status != Status.DONE && t.downloadedBytes > 0),
         t.totalSize <= 0 && t.status == Status.RUNNING, t.savedPath, t.url,
+        t.laneProgress()?.toList(),
     )
 }
 
@@ -197,7 +217,7 @@ object Aksi {
         var n = 0
         baris.forEach { u ->
             if (u !in aktif) {
-                Repo.add(DownloadTask(url = u, fileName = nama ?: "", quality = kualitas, headers = headers, userAgent = userAgent))
+                Repo.add(DownloadTask(url = u, fileName = nama ?: "", quality = kualitas ?: KUALITAS_BAWAAN, headers = headers, userAgent = userAgent))
                 n++
             }
         }
@@ -488,7 +508,8 @@ private fun BarisUnduhan(b: Baris, k: Keadaan) {
                 if (b.tampilProgres) {
                     Spacer(Modifier.height(6.dp))
                     val warna = if (b.status == Status.ERROR) cs.error else if (k.terang) Color(0xFF1FC97A) else Neon
-                    if (b.tanpaUkuran) LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp), color = warna, trackColor = cs.surfaceVariant)
+                    if (b.jalur != null) BilahJalur(b.jalur, warna, cs.surfaceVariant)
+                    else if (b.tanpaUkuran) LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp), color = warna, trackColor = cs.surfaceVariant)
                     else LinearProgressIndicator({ b.progres }, Modifier.fillMaxWidth().height(4.dp), color = warna,
                         trackColor = cs.surfaceVariant, drawStopIndicator = {}, gapSize = 0.dp)
                 }
@@ -560,13 +581,13 @@ private fun BilahStatus(k: Keadaan) {
 }
 
 // ---------- dialog ----------
-private val KUALITAS = listOf("Otomatis (terbaik)" to null, "2160p" to "2160", "1440p" to "1440", "1080p" to "1080",
+private val KUALITAS = listOf("Terbaik (bisa 4K, berkas besar)" to KUALITAS_TERBAIK, "2160p" to "2160", "1440p" to "1440", "1080p" to "1080",
     "720p" to "720", "480p" to "480", "360p" to "360", "Audio saja" to "audio")
 
 @Composable
 private fun DialogTambah(k: Keadaan, awal: String) {
     var teks by remember { mutableStateOf(awal) }
-    var q by remember { mutableStateOf(0) }
+    var q by remember { mutableStateOf(KUALITAS.indexOfFirst { it.second == KUALITAS_BAWAAN }) }
     var buka by remember { mutableStateOf(false) }
     var galat by remember { mutableStateOf<String?>(null) }
     val fokus = remember { androidx.compose.ui.focus.FocusRequester() }

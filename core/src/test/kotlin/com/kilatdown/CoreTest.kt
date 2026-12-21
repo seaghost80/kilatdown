@@ -48,4 +48,28 @@ class CoreTest {
         assertFalse(Guard.isBlocked("https://example.com/stream/berkas.zip"))
         assertTrue(Guard.isBlockedResponseBody("{\"galat\":\"Perlu masuk dengan PIN\"}"))
     }
+
+    @Test fun bilahJalurMembagiBerkasPerKoneksi() {
+        val t = DownloadTask(url = "https://example.com/a.bin", fileName = "a.bin")
+        val total = 80L shl 20
+        t.totalSize = total
+        assertTrue(t.planChunks(total, 8))
+        assertEquals(null, t.laneProgress()) // belum dijalankan mesin: belum ada jalur
+        t.lanes = 8
+        // isi penuh semua chunk di seperdelapan pertama, setengah di jalur terakhir
+        t.chunks.forEach { c ->
+            when (t.laneOf(c)) { 0 -> c.done = c.length; 7 -> c.done = c.length / 2 }
+        }
+        val p = t.laneProgress()!!
+        assertEquals(8, p.size)
+        assertEquals(1f, p[0])
+        assertTrue(p[7] in 0.45f..0.55f, "jalur 7 = ${p[7]}")
+        assertTrue((1..6).all { p[it] == 0f })
+        // laneSource: bilah induk meminjam jalur sub-unduh
+        val induk = DownloadTask(url = "https://youtu.be/x", fileName = "")
+        induk.laneSource = t
+        assertEquals(8, induk.laneProgress()!!.size)
+        // roundtrip JSON menyimpan jumlah jalur (bilah tetap terbagi saat dijeda)
+        assertEquals(8, DownloadTask.fromJson(t.toJson()).lanes)
+    }
 }

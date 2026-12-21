@@ -87,6 +87,13 @@
             app:indicatorTrackGapSize="0dp"
             app:trackThickness="4dp" />
 
+        <com.kilatdown.LaneBar
+            android:id="@+id/lanes"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="6dp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/status"
             android:layout_width="match_parent"

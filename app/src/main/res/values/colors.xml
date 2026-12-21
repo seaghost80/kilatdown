@@ -10,6 +10,7 @@
     <color name="brand_container">#D6F5E3</color>
     <color name="on_brand_container">#053B22</color>
     <color name="progress">#1FC97A</color>
+    <color name="lane_track">#D3DAE2</color>
     <color name="toolbar_bg">@color/navy</color>
     <color name="toolbar_fg">#E8F5EE</color>
     <color name="toolbar_icon">@color/neon</color>
