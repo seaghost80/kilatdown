@@ -624,6 +624,84 @@ class TorrentTest {
             assertContentEquals(data, File(task.savedPath!!).readBytes())
         } finally { srv.stop(0) }
     }
+
+    /** Sisa unduhan GAGAL tak disapu pembersih (dulu terhapus -> "Coba lagi" mulai dari nol). */
+    @Test fun sisaUnduhanGagalTakDisapu() {
+        val dir = tempDir("sapu-gagal")
+        Kilat.platform = TestPlatform(dir)
+        val t = DownloadTask(url = "https://example.com/a.bin", fileName = "a.bin", status = Status.ERROR)
+        Repo.add(t)
+        try {
+            val part = t.partFile().apply { writeBytes(ByteArray(10)) }
+            val ytv = File(Kilat.platform.workDir, "part_ytv-${t.id}.bin").apply { writeBytes(ByteArray(10)) }
+            Repo.sweepOrphanParts()
+            assertTrue(part.exists() && ytv.exists(), "sisa unduhan gagal harus tetap ada")
+            t.status = Status.DONE
+            Repo.sweepOrphanParts()
+            assertFalse(part.exists() || ytv.exists(), "selesai: sisa boleh dibuang")
+        } finally { Repo.remove(t.id) }
+    }
+
+    /** HTTP gagal di tengah (server galat) lalu "Coba lagi": lanjut dari sisa, bukan dari nol. */
+    @Test fun httpGagalDiulangMelanjutkan() {
+        val dir = tempDir("ulang-http")
+        Kilat.platform = TestPlatform(dir)
+        Engine.Limiter.kbps = 0
+        val data = ByteArray(16 shl 20) { ((it * 13 + 5) % 251).toByte() }
+        val terkirim = AtomicLong(0)
+        val rusak = AtomicBoolean(false)
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.createContext("/f.bin") { ex ->
+            val r = ex.requestHeaders.getFirst("Range")
+            if (rusak.get() && r != null && !r.startsWith("bytes=0-0")) {
+                ex.sendResponseHeaders(500, -1); ex.close(); return@createContext
+            }
+            var a = 0L; var b = data.size - 1L
+            if (r != null) {
+                val m = Regex("bytes=(\\d+)-(\\d*)").find(r)!!
+                a = m.groupValues[1].toLong(); m.groupValues[2].takeIf { it.isNotEmpty() }?.let { b = it.toLong() }
+                ex.responseHeaders.add("Content-Range", "bytes $a-$b/${data.size}")
+            }
+            ex.responseHeaders.add("Accept-Ranges", "bytes")
+            ex.sendResponseHeaders(if (r != null) 206 else 200, if (ex.requestMethod == "HEAD") -1 else b - a + 1)
+            if (ex.requestMethod != "HEAD") runCatching {
+                ex.responseBody.use { os ->
+                    var pos = a
+                    while (pos <= b) {
+                        val n = minOf(65_536L, b - pos + 1).toInt()
+                        os.write(data, pos.toInt(), n); pos += n; terkirim.addAndGet(n.toLong())
+                        Thread.sleep(2)
+                    }
+                }
+            }
+            ex.close()
+        }
+        srv.start()
+        try {
+            val task = DownloadTask(url = "http://127.0.0.1:${srv.address.port}/f.bin", fileName = "f.bin")
+            val l1 = CountDownLatch(1)
+            Engine.start(task, 4) { t -> if (t.status == Status.DONE || t.status == Status.ERROR) l1.countDown() }
+            // biarkan ±40% masuk, lalu server mulai galat -> unduhan GAGAL
+            val batas = System.currentTimeMillis() + 30_000
+            while (task.downloadedBytes < data.size * 0.4 && System.currentTimeMillis() < batas) Thread.sleep(5)
+            rusak.set(true)
+            assertTrue(l1.await(60, TimeUnit.SECONDS))
+            assertEquals(Status.ERROR, task.status)
+            val sudah = task.downloadedBytes
+            assertTrue(sudah > 0, "harus ada progres sebelum gagal")
+            Repo.sweepOrphanParts() // layanan nyala lagi saat "Coba lagi"
+            rusak.set(false); terkirim.set(0)
+            val l2 = CountDownLatch(1)
+            Engine.start(task, 4) { t -> if (t.status == Status.DONE || t.status == Status.ERROR) l2.countDown() }
+            assertTrue(l2.await(60, TimeUnit.SECONDS))
+            assertEquals(Status.DONE, task.status, task.error)
+            assertContentEquals(data, File(task.savedPath!!).readBytes())
+            // ulangan hanya mengambil sisa (+ toleransi chunk yang sedang jalan saat gagal)
+            assertTrue(terkirim.get() <= data.size - sudah + (4L shl 20),
+                "ulangan mengunduh ${terkirim.get()} B padahal sisa ${data.size - sudah} B")
+        } finally { srv.stop(0) }
+    }
 }
 
 // ---------- platform uji ----------

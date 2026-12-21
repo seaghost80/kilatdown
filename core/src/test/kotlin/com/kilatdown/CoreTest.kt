@@ -82,4 +82,20 @@ class CoreTest {
         // roundtrip JSON menyimpan jumlah jalur (bilah tetap terbagi saat dijeda)
         assertEquals(8, DownloadTask.fromJson(t.toJson()).lanes)
     }
+
+    @Test fun progresSubUnduhTersimpanDanPulih() {
+        val induk = DownloadTask(url = "https://youtu.be/x", fileName = "")
+        val sub = DownloadTask(url = "https://cdn/v", fileName = "")
+        sub.totalSize = 30L shl 20
+        sub.planChunks(sub.totalSize, 4)
+        sub.chunks[0].done = sub.chunks[0].length; sub.chunks[1].done = 12345
+        induk.saveSubProgress("ytv", sub)
+        // lewat JSON (persistensi Repo) lalu pulihkan ke sub baru
+        val pulih = DownloadTask.fromJson(induk.toJson())
+        val sub2 = DownloadTask(url = "https://cdn/v-baru", fileName = "")
+        assertTrue(pulih.loadSubProgress("ytv", sub2))
+        assertEquals(sub.totalSize, sub2.totalSize)
+        assertEquals(sub.downloadedBytes, sub2.downloadedBytes)
+        assertFalse(pulih.loadSubProgress("yta", DownloadTask(url = "a", fileName = "")))
+    }
 }

@@ -62,6 +62,7 @@ class DownloadTask(
     var userPaused: Boolean = false, // jeda eksplisit user (bukan karena proses mati)
     var subVInfo: String? = null,   // "panjang:total" sub-stream video (merge YouTube)
     var subAInfo: String? = null,   // idem sub-stream audio
+    var subParts: String? = null,   // JSON progres sub-stream YANG BELUM LENGKAP {"ytv":{"t":total,"c":[[s,e,d]…]}}
     var quality: String? = null,    // token kualitas: "480", "audio", "best"; null = tertinggi (tugas lama)
     var scheduleAt: Long? = null,   // epoch ms mulai otomatis (scheduler); null = tanpa jadwal
     var headers: String? = null,    // baris "Nama: nilai" (cookie/auth) kustom per-task
@@ -155,6 +156,32 @@ class DownloadTask(
         return FloatArray(n) { (done[it] / laneLen).toFloat().coerceIn(0f, 1f) }
     }
 
+    /** Simpan progres sub-unduh [sub] (yang berjalan untuk tugas ini) dengan kunci [prefix]. */
+    fun saveSubProgress(prefix: String, sub: DownloadTask) {
+        if (sub.totalSize <= 0) return
+        val arr = JSONArray()
+        synchronized(sub.chunks) { sub.chunks.forEach { arr.put(it.toJson()) } }
+        synchronized(this) {
+            val o = subParts?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+            o.put(prefix, JSONObject().put("t", sub.totalSize).put("c", arr))
+            subParts = o.toString()
+        }
+    }
+
+    /** Pulihkan progres sub-unduh tersimpan ke [sub]; false bila tak ada. */
+    fun loadSubProgress(prefix: String, sub: DownloadTask): Boolean {
+        val o = synchronized(this) { subParts?.let { runCatching { JSONObject(it) }.getOrNull() } }
+            ?.optJSONObject(prefix) ?: return false
+        val total = o.optLong("t", -1); val c = o.optJSONArray("c") ?: return false
+        if (total <= 0 || c.length() == 0) return false
+        sub.totalSize = total
+        synchronized(sub.chunks) {
+            sub.chunks.clear()
+            for (i in 0 until c.length()) sub.chunks.add(Chunk.fromJson(c.getJSONArray(i)))
+        }
+        return true
+    }
+
     fun partFile(): File =
         File(Kilat.platform.workDir, "part_$id.bin")
 
@@ -165,6 +192,7 @@ class DownloadTask(
         put("etag", etag ?: JSONObject.NULL); put("lastModified", lastModified ?: JSONObject.NULL)
         put("userPaused", userPaused); put("addedAt", addedAt)
         put("subVInfo", subVInfo ?: JSONObject.NULL); put("subAInfo", subAInfo ?: JSONObject.NULL)
+        put("subParts", subParts ?: JSONObject.NULL)
         put("quality", quality ?: JSONObject.NULL)
         put("scheduleAt", scheduleAt ?: JSONObject.NULL)
         put("headers", headers ?: JSONObject.NULL)
@@ -193,6 +221,7 @@ class DownloadTask(
                 userPaused = o.optBoolean("userPaused", false),
                 subVInfo = if (o.isNull("subVInfo")) null else o.optString("subVInfo", null),
                 subAInfo = if (o.isNull("subAInfo")) null else o.optString("subAInfo", null),
+                subParts = if (o.isNull("subParts")) null else o.optString("subParts", null),
                 quality = if (o.isNull("quality")) null else o.optString("quality", null),
                 scheduleAt = if (o.isNull("scheduleAt")) null else o.optLong("scheduleAt", 0L).takeIf { it > 0 },
                 headers = if (o.isNull("headers")) null else o.optString("headers", null),

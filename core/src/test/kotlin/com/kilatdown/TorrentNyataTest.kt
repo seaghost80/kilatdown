@@ -24,8 +24,19 @@ class TorrentNyataTest {
         fun tulis(s: String) = synchronized(log) { log.appendText("${System.currentTimeMillis() / 1000} $s\n") }
         Kilat.platform = NyataPlatform(dir, ::tulis)
         SslV4.supported = false // seperti desktop: pin IPv4 hanya untuk soket Android
+        YouTubeBridge.preferMp4 = true  // platform uji tanpa ffmpeg: pasangan MP4 untuk Mp4Merger
         Engine.Limiter.kbps = 0
-        val task = DownloadTask(url = src, fileName = "")
+        val task = DownloadTask(url = src, fileName = "", quality = System.getenv("KILAT_UJI_KUALITAS"))
+        // KILAT_UJI_JEDA=0.3: jeda saat progres 30%, lalu lanjutkan (uji resume sungguhan)
+        System.getenv("KILAT_UJI_JEDA")?.toFloatOrNull()?.let { ambang ->
+            val jeda = CountDownLatch(1)
+            Engine.start(task, 4) { t -> if (t.status != Status.RUNNING) jeda.countDown() }
+            while (task.status == Status.RUNNING && task.progress() < ambang) Thread.sleep(100)
+            tulis("JEDA di ${task.downloadedBytes}/${task.totalSize} (${task.phase})")
+            Engine.stop(task.id, paused = true)
+            jeda.await(2, TimeUnit.MINUTES)
+            tulis("SESUDAH JEDA status=${task.status} subParts=${task.subParts?.take(80)} subV=${task.subVInfo}")
+        }
         val latch = CountDownLatch(1)
         var terakhir = 0L
         Engine.start(task, 4) { t ->
@@ -89,9 +100,21 @@ private class NyataPlatform(dir: File, val tulis: (String) -> Unit) : Platform {
         source.delete()
         return base.absolutePath
     }
-    override fun mux(video: File, audio: File, outDir: File, baseName: String) =
-        MuxResult(File(outDir, "$baseName.mp4"), "mp4")
+    // ffmpeg/ffprobe sungguhan (bila ada di PATH) supaya jalur gabung YouTube teruji apa adanya
+    override fun mux(video: File, audio: File, outDir: File, baseName: String): MuxResult {
+        val out = File(outDir, "$baseName.mkv")
+        val p = ProcessBuilder("ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", video.path, "-i", audio.path,
+            "-map", "0:v", "-map", "1:a", "-c", "copy", out.path).redirectErrorStream(true).start()
+        val log = p.inputStream.bufferedReader().readText()
+        if (p.waitFor() != 0 || !out.exists()) throw RuntimeException("ffmpeg gagal: $log")
+        return MuxResult(out, "mkv")
+    }
     override fun mimeOf(f: File, videoKind: Boolean) = null
-    override fun hasVideoAndAudio(f: File) = false
+    override fun hasVideoAndAudio(f: File): Boolean = runCatching {
+        val p = ProcessBuilder("ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", f.path)
+            .redirectErrorStream(true).start()
+        val t = p.inputStream.bufferedReader().readText(); p.waitFor()
+        t.contains("video") && t.contains("audio")
+    }.getOrDefault(false)
     override fun onQueueChanged() {}
 }

@@ -312,7 +312,9 @@ object Engine {
             if (doAudio) {
                 val aUrl = pkg.audioUrl ?: throw RuntimeException("Audio tidak tersedia untuk video ini")
                 task.url = aUrl
+                // null = dijeda/dihentikan: JANGAN simpan berkas setengah jadi sebagai selesai
                 val f = downloadSub(aUrl, maxConn, job, task, onChange, "yta")
+                    ?: run { stopClean(task, job, onChange, emptyList()); return }
                 val famWebm = P.mimeOf(f, false)?.let { it.startsWith("audio/webm") || it.contains("opus") || it.contains("vorbis") }
                 val base = (safeName ?: "audio") + tag
                 task.fileName = base + if (famWebm == true) ".webm" else ".m4a"
@@ -704,6 +706,7 @@ object Engine {
         maxConn: Int, job: Job, onChange: (DownloadTask) -> Unit
     ) {
         val temps = mutableListOf<File>()
+        var selesai = false // berkas sementara dihapus HANYA bila berhasil; gagal/jeda = dipakai ulang
         // Akumulator progres anak -> induk agar progress bar determinate selama merge
         var vAcc = 0L; var vTot = -1L; var aAcc = 0L; var aTot = -1L
         val refreshParent = {
@@ -732,7 +735,8 @@ object Engine {
             } else {
                 task.phase = "Mengunduh video"
                 temps.add(downloadSub(pkg.videoUrl!!, maxConn, job, task, onChange, "ytv",
-                    onProgress = { acc, tot -> vAcc = acc; vTot = tot; refreshParent() }, lanePart = bagV))
+                    onProgress = { acc, tot -> vAcc = acc; vTot = tot; refreshParent() }, lanePart = bagV)
+                    ?: run { stopClean(task, job, onChange, temps); return }) // dijeda: progres tersimpan di subParts
                 vAcc = temps.last().length(); vTot = vAcc; refreshParent()
                 task.subVInfo = "$vAcc:$vTot"
                 Repo.touch(force = true)
@@ -744,7 +748,8 @@ object Engine {
             } else {
                 task.phase = "Mengunduh audio"
                 temps.add(downloadSub(pkg.audioUrl!!, maxConn, job, task, onChange, "yta",
-                    onProgress = { acc, tot -> aAcc = acc; aTot = tot; refreshParent() }, lanePart = bagA))
+                    onProgress = { acc, tot -> aAcc = acc; aTot = tot; refreshParent() }, lanePart = bagA)
+                    ?: run { stopClean(task, job, onChange, temps); return })
                 aAcc = temps.last().length(); aTot = aAcc; refreshParent()
                 task.subAInfo = "$aAcc:$aTot"
                 Repo.touch(force = true)
@@ -821,7 +826,11 @@ object Engine {
         } finally {
             task.phase = null
             task.laneParts = null
-            temps.forEach { runCatching { it.delete() } }
+            if (task.status == Status.DONE) selesai = true
+            if (selesai) {
+                temps.forEach { runCatching { it.delete() } }
+                task.subParts = null; task.subVInfo = null; task.subAInfo = null
+            }
         }
     }
 
@@ -841,7 +850,8 @@ object Engine {
     private fun stopClean(
         task: DownloadTask, job: Job, onChange: (DownloadTask) -> Unit, temps: List<File>
     ) {
-        temps.forEach { runCatching { it.delete() } }
+        // Jeda: simpan berkas yang sudah lengkap untuk dilanjutkan; batal: buang
+        if (!job.paused.get()) temps.forEach { runCatching { it.delete() } }
         task.status = if (job.paused.get()) Status.PAUSED else Status.CANCELED
         task.speedBps = 0.0
         onChange(task)
@@ -855,20 +865,34 @@ object Engine {
         prefix: String,
         onProgress: ((Long, Long) -> Unit)? = null,
         lanePart: LanePart? = null
-    ): File {
+    ): File? {
         val sub = DownloadTask(id = "$prefix-${parent.id}", url = url, fileName = "",
             headers = parent.headers, userAgent = parent.userAgent)
         val bagian = lanePart ?: LanePart(-1).also { parent.laneParts = listOf(it) }
         bagian.sub = sub
-        runTask(sub, maxConn, job, { s ->
+        // Lanjutkan dari progres tersimpan (gagal/jeda/app ditutup) bila part file-nya masih ada;
+        // runTask memvalidasi ukuran di server & mengulang dari nol bila berkasnya berubah.
+        if (sub.partFile().exists() && parent.loadSubProgress(prefix, sub))
+            Log.i(TAG, "sub-unduh $prefix lanjut dari ${sub.downloadedBytes}/${sub.totalSize}")
+        var lastSave = 0L
+        try { runTask(sub, maxConn, job, { s ->
+            val now = System.currentTimeMillis()
+            if (now - lastSave > 2000 || s.status != Status.RUNNING) {
+                lastSave = now
+                parent.saveSubProgress(prefix, s)
+            }
             parent.speedBps = s.speedBps   // kecepatan live ke UI induk
             // byte yang SUDAH diunduh; panjang part file tak bisa dipakai (dipesan penuh sejak awal)
             onProgress?.invoke(s.downloadedBytes, s.totalSize) // progres live induk
             onChange(parent)
-        }, finalize = false)
+        }, finalize = false) } finally {
+            parent.saveSubProgress(prefix, sub) // keadaan akhir (gagal/jeda) untuk dilanjutkan
+        }
+        // Dijeda/dihentikan di tengah: part file berukuran penuh (dipesan di awal) tapi BELUM lengkap
+        if (sub.status != Status.DONE) return null
         val f = sub.partFile()
         if (!f.exists() || f.length() <= 0) throw RuntimeException("Sub-unduh gagal untuk $url")
-        if (sub.status == Status.DONE) bagian.complete = true
+        bagian.complete = true
         Log.i("KilatDown", "sub-unduh selesai: ${f.length()} B <- ${url.take(60)}")
         return f
     }

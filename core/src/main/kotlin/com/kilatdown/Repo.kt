@@ -14,7 +14,9 @@ object Repo {
     fun sweepOrphanParts() {
         try {
             val snap = synchronized(this) { tasks.map { it.id to it.status } }.toMap()
-            val cutoff = System.currentTimeMillis() - 6 * 3600_000L
+            val now = System.currentTimeMillis()
+            val cutoff = now - 6 * 3600_000L
+            val cutoffGagal = now - 3 * 24 * 3600_000L // unduhan GAGAL: sisa disimpan 3 hari untuk "Coba lagi"
             Kilat.platform.workDir.listFiles()?.forEach { f ->
                 val n = f.name
                 if (!n.startsWith("part_") || !n.endsWith(".bin")) return@forEach
@@ -22,9 +24,16 @@ object Repo {
                 // mid bisa uuid task biasa ATAU "prefix-taskId" untuk sub-stream merge
                 val ownerId = if (mid.startsWith("ytv-") || mid.startsWith("yta-")) mid.substringAfter('-') else mid
                 val st = snap[ownerId]
-                val tamat = st == Status.DONE || st == Status.CANCELED || st == Status.ERROR
+                // dulu ERROR ikut "tamat" -> sisa unduhan gagal terhapus tiap layanan nyala,
+                // sehingga "Coba lagi" selalu mulai dari nol
+                val tamat = st == Status.DONE || st == Status.CANCELED
                 val aktif = st == Status.QUEUED || st == Status.RUNNING || st == Status.PAUSED
-                val hapus = if (tamat) true else if (!aktif) f.lastModified() < cutoff else false
+                val hapus = when {
+                    tamat -> true
+                    st == Status.ERROR -> f.lastModified() < cutoffGagal
+                    !aktif -> f.lastModified() < cutoff
+                    else -> false
+                }
                 if (hapus) {
                     if (runCatching { f.delete() }.isSuccess) Log.i(TAG, "sweep orphan part: $n")
                 }
