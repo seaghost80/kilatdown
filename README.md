@@ -1,160 +1,175 @@
 <div align="center">
 
-<img src="docs/img/logo.svg" width="128" alt="Logo KilatDown">
+<img src="docs/img/logo.svg" width="128" alt="KilatDown logo">
 
 # KilatDown
 
-**Pengunduh cepat untuk Android, lahir dari membedah Internet Download Manager.**
+**A fast download manager for Android, Windows & Linux, born from taking Internet Download Manager apart.**
 
-*Seaghost Creative · Reverse Engineering Lab · Proyek #001*
+*Seaghost Creative · Reverse Engineering Lab · Project #001*
 
-![Versi](https://img.shields.io/badge/versi-0.7.0-2BE08A)
+![Version](https://img.shields.io/badge/version-0.7.0-2BE08A)
 ![Android](https://img.shields.io/badge/Android-13%2B%20(API%2033)-3ddc84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7f52ff?logo=kotlin&logoColor=white)
-![Lisensi](https://img.shields.io/badge/lisensi-GPL--3.0-blue)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
+
+**English** · [Bahasa Indonesia](README.id.md)
 
 </div>
 
 ---
 
-## Ceritanya
+> The app's interface is currently in Indonesian. An English interface is planned.
 
-Internet Download Manager (IDM) terkenal cepat di Windows. Kami ingin tahu **kenapa**, lalu membawa caranya ke Android.
+## The story
 
-Langkahnya dua:
+Internet Download Manager (IDM) is famous for being fast on Windows. We wanted to know **why**, and then bring the same ideas to Android.
 
-1. **Bedah.** Installer IDM resmi (`idman643build20.exe`) dibongkar secara *black-box*: struktur kontainer installer, header PE, tabel impor, RTTI C++, string, dan ekstensi browser yang dibawanya. Hasilnya peta fitur yang **bersandar pada bukti dari biner itu sendiri**, bukan tebakan. Baca lengkapnya di [`docs/BEDAH-IDM-REA.md`](docs/BEDAH-IDM-REA.md).
-2. **Bangun ulang.** Semua fitur KilatDown ditulis dari nol dalam Kotlin. Tidak ada satu baris pun kode IDM yang disalin atau didekompilasi. Yang diambil dari IDM hanyalah *gagasan* tentang fitur yang membuatnya cepat.
+Two steps:
 
-## Temuan utama dari bedah IDM
+1. **Dissect.** The official IDM installer (`idman643build20.exe`) was examined as a *black box*: the installer container format, PE headers, import tables, C++ RTTI, strings, and the browser extensions it ships. The result is a feature map **backed by evidence from the binary itself**, not guesswork. Full write-up (Indonesian): [`docs/BEDAH-IDM-REA.md`](docs/BEDAH-IDM-REA.md).
+2. **Rebuild.** Every KilatDown feature was written from scratch in Kotlin. Not a single line of IDM code was copied or decompiled. Only the *ideas* behind what makes IDM fast were taken.
 
-| Temuan | Bukti |
+## Key findings from the IDM dissection
+
+| Finding | Evidence |
 |---|---|
-| Installer memakai kontainer buatan sendiri, bukan NSIS/Inno | Overlay 12,2 MB berisi rekaman `[header][zlib]`, diakhiri penanda `!--END FILE--!`; 188 anggota berhasil diekstrak |
-| Aplikasi inti C++ MFC (VS2008), 32-bit | `mfcm90.dll`, deskriptor RTTI ala MFC |
-| Tumpukan HTTP sendiri di atas WinSock + Schannel | Tidak ada WinINet/WinHTTP di impor statis; pesan galat WinSock tertanam |
-| Antrean, penjadwal, dan grabber situs adalah kelas inti | `CDownloadQueue`, `CSchedulerOfGrabberProject`, `UIDMGRABBER_PROJECTINFO` |
-| Integrasi browser per keluarga browser | Ekstensi Chrome (MV) + dua varian XUL Firefox di dalam installer |
+| The installer uses a custom container, not NSIS/Inno | A 12.2 MB overlay of `[header][zlib]` records ending with the marker `!--END FILE--!`; 188 members extracted |
+| Core app is C++ MFC (VS2008), 32-bit | `mfcm90.dll`, MFC-style RTTI descriptors |
+| Its own HTTP stack on top of WinSock + Schannel | No WinINet/WinHTTP in the static imports; WinSock error messages embedded |
+| Queue, scheduler and site grabber are core classes | `CDownloadQueue`, `CSchedulerOfGrabberProject`, `UIDMGRABBER_PROJECTINFO` |
+| Browser integration per browser family | A Chrome extension plus two XUL Firefox variants inside the installer |
 
-Kuncinya ada di **segmentasi dinamis**: koneksi yang lambat tidak dibiarkan menahan unduhan, sisa pekerjaannya dibelah dan diserahkan ke koneksi yang sehat. KilatDown menerapkan gagasan ini dengan mesin *work-stealing*.
+The key is **dynamic segmentation**: a slow connection is never allowed to hold the download back; its remaining work is split and handed to healthy connections. KilatDown implements this idea with a *work-stealing* engine.
 
-## Fitur KilatDown
+## Features
 
-**Mesin unduh**
-- Unduhan paralel 1–16 koneksi dengan **chunk dinamis (work-stealing)**; *watchdog* memindahkan chunk yang macet ke koneksi lain
-- Lanjut unduh per chunk dengan **validasi ETag/Last-Modified** (lebih ketat dari IDM)
-- Verifikasi ukuran akhir + **SHA-256 otomatis** setelah selesai
-- Pembatas bandwidth global (token bucket), jeda/lanjutkan semua
-- Tahan *force-stop* dan reboot: unduhan lanjut sendiri, jeda yang disengaja tetap dihormati
-- IPv4 dipatok per soket, menghindari *timeout* IPv6 di jaringan seluler
+**Download engine**
+- Parallel downloads over 1–16 connections with **dynamic chunks (work-stealing)**; a *watchdog* moves stalled chunks to other connections
+- The file is split evenly per connection, with an IDM-style **progress bar split per connection** (0.7.1)
+- Per-chunk resume with **ETag/Last-Modified validation** (stricter than IDM)
+- *Retry* and pause continue from where they stopped, including half-finished YouTube videos (0.7.1)
+- Final size check plus an **automatic SHA-256** once finished
+- Global bandwidth limiter (token bucket), pause/resume all
+- Survives force-stop and reboot: downloads resume on their own, deliberate pauses stay paused
+- IPv4 pinned per socket to avoid IPv6 timeouts on mobile networks
 
 **Video**
-- Pengunduh **HLS/m3u8**: pilih varian terbaik, unduh segmen paralel, dukung `BYTERANGE` dan fMP4 (`EXT-X-MAP`), tolak DRM dengan pesan jelas
-- **YouTube** lewat NewPipeExtractor, termasuk rip playlist
-- **Penggabung MP4 buatan sendiri** (`Mp4Merger.kt`): video dan audio terpisah jadi satu berkas, mode progresif maupun CMAF/fMP4, tanpa ffmpeg
-- Pilihan kualitas 2160p…360p atau audio saja
+- **HLS/m3u8** downloader: picks the best variant, downloads segments in parallel, supports `BYTERANGE` and fMP4 (`EXT-X-MAP`), refuses DRM with a clear message
+- **YouTube** via NewPipeExtractor, including whole playlists
+- **Instagram** (public accounts): Reels, videos, photos and carousels; share straight from the Instagram app (0.7.1)
+- **Home-made MP4 merger** (`Mp4Merger.kt`): separate video and audio into one file, progressive and CMAF/fMP4, no ffmpeg needed
+- Quality from 2160p down to 360p or audio only; **480p by default**, so nobody downloads a huge 4K file by accident (0.7.1)
 
-**Tampilan ala IDM**
-- Bilah alat dengan *Lanjutkan semua* / *Jeda semua*, ringkasan kecepatan total di bawah judul
-- Filter kategori (Semua · Berjalan · Belum selesai · Selesai · Video · Audio · Arsip · ...) dengan jumlah, pengganti pohon kategori IDM
-- Baris unduhan dengan ikon jenis berkas, ukuran, persen, kecepatan, dan sisa waktu
-- Tema navy dan hijau neon mengikuti logo; gelap sebagai bawaan, tema terang bisa dipilih di menu
-- Banner pembaruan: memberi tahu bila ada versi baru di GitHub, mengunduh, dan membuka penginstal Android (hanya bila kamu menekan Perbarui)
+**Torrent**
+- `.torrent` files and `magnet:` links; downloaded in order from the start, can be paused and resumed, stops at 100% without seeding
+- Engine written from scratch with no extra libraries: HTTP/UDP trackers, DHT, magnet metadata from peers, PEX, SHA-1 check of every piece, peers sending corrupt data are banned automatically
+- Multi-file torrents are saved as a folder, subfolders included
+- Use it only for legal or openly licensed content
 
-**Privasi.** Sekali sehari, bersamaan dengan cek pembaruan, KilatDown mengirim nomor versinya dan sebuah ID acak (dibuat sekali saat dipasang) ke `aplikasi.seaghostcreative.com`, supaya kami tahu berapa pemasangan yang aktif. Tidak ada nama, akun, alamat yang diunduh, atau daftar file yang dikirim. Kode lengkapnya ada di `Updater.kt`.
+**IDM-style interface**
+- Toolbar with *Resume all* / *Pause all* and the total speed under the title
+- Category filters (All · Running · Unfinished · Finished · Video · Audio · Archive · ...) with counts, replacing IDM's category tree
+- Download rows with file-type icon, size, percentage, speed and time left
+- Navy and neon-green theme matching the logo; dark by default, light theme in the menu
+- Update banner: tells you when a new version is on GitHub, downloads it, and opens the Android installer (only when you tap Update)
 
-**Sehari-hari**
-- Kategori otomatis ke `Download/KilatDown/{Video,Audio,Arsip,Aplikasi,Dokumen,Gambar,...}`
-- Jadwal unduh sekali jalan atau berulang (harian/mingguan)
-- Header, cookie, dan User-Agent kustom per unduhan
-- Tambah banyak URL sekaligus, terima dari menu Bagikan, tawaran otomatis dari clipboard
-- Intent otomatisasi untuk Tasker/adb:
+**Privacy.** Once a day, together with the update check, KilatDown sends its version number and a random ID (created once at install) to `aplikasi.seaghostcreative.com`, so we know how many installs are active. No name, account, download addresses or file lists are sent. The full code is in `Updater.kt`.
+
+**Everyday use**
+- Automatic categories in `Download/KilatDown/{Video,Audio,Arsip,Aplikasi,Dokumen,Gambar,...}`
+- One-off or repeating (daily/weekly) scheduled downloads
+- Custom headers, cookies and User-Agent per download
+- Add many URLs at once, receive links from the Share menu, automatic offer from the clipboard
+- Automation intent for Tasker/adb:
   ```sh
-  adb shell am start -a com.kilatdown.ADD_URL --es url "https://contoh.com/berkas.zip" --es quality 720
+  adb shell am start -a com.kilatdown.ADD_URL --es url "https://example.com/file.zip" --es quality 720
   ```
 
 ## Windows & Linux
 
-Versi desktop memakai mesin unduh yang sama (modul `core`). Unduh dari [**Releases**](../../releases) (rilis bertag `desktop-v…`):
+The desktop version uses the same download engine (the `core` module). Download it from [**Releases**](../../releases) (releases tagged `desktop-v…`):
 
-| OS | Berkas |
+| OS | File |
 |---|---|
-| Windows 10/11 (64-bit) | `KilatDown-…-windows-x64.msi` (pasang tanpa hak admin) atau `…-portable.zip` |
+| Windows 10/11 (64-bit) | `KilatDown-…-windows-x64.msi` (installs without admin rights) or `…-portable.zip` |
 | Ubuntu/Debian (64-bit) | `kilatdown_…_amd64.deb` → `sudo apt install ./kilatdown_…_amd64.deb` |
-| Linux lain | `KilatDown-…-linux-x64.tar.gz`, jalankan `KilatDown/bin/KilatDown` |
+| Other Linux | `KilatDown-…-linux-x64.tar.gz`, run `KilatDown/bin/KilatDown` |
 
-Hasil unduhan masuk ke `Unduhan/KilatDown/<kategori>` (bisa diganti di menu). Pasang **ffmpeg** (opsional) agar video YouTube resolusi tinggi berformat WebM ikut tergabung jadi satu berkas; tanpa ffmpeg KilatDown memilih format MP4. Tambah unduhan dari terminal: `KilatDown "https://contoh.com/berkas.zip"`.
+Downloads go to `Downloads/KilatDown/<category>` (changeable in the menu). Install **ffmpeg** (optional) so high-resolution WebM YouTube videos can be merged into one file too; without ffmpeg KilatDown picks MP4 formats. Add a download from a terminal: `KilatDown "https://example.com/file.zip"`.
 
-**Integrasi browser** (desktop 0.8.0+): pasang ekstensi KilatDown di Chrome/Edge/Brave/Firefox. Unduhan dari browser diambil alih KilatDown, ada menu klik kanan, dan tombol **"Download video"** melayang di atas video (YouTube & HLS). Cara pasang: [`ekstensi/README.md`](ekstensi/README.md).
+**Browser integration** (desktop 0.8.0+): install the KilatDown extension in Chrome/Edge/Brave/Firefox. Browser downloads are taken over by KilatDown, there is a right-click menu, and a floating **"Download video"** button over videos (YouTube & HLS). Setup (Indonesian): [`ekstensi/README.md`](ekstensi/README.md).
 
-## Unduh (Android)
+## Download (Android)
 
-APK ada di halaman [**Releases**](../../releases), bertanda tangan resmi Seaghost Creative. Butuh Android 13 ke atas.
+The APK is on the [**Releases**](../../releases) page, signed by Seaghost Creative. Requires Android 13 or newer.
 
-Sidik jari sertifikat (SHA-256), untuk memastikan APK asli:
+Certificate fingerprint (SHA-256), to verify the APK is genuine:
 ```
 3A:B9:27:15:59:40:C7:7C:1B:33:59:23:69:81:0E:23:3C:02:75:F3:81:B0:7A:61:D3:A4:62:1F:4A:B6:63:E5
 ```
 
-> Semua fitur sudah diuji di emulator Android 14. Uji di perangkat nyata sedang berjalan.
+> Tested on the Android 14 emulator and on a real Android phone.
 
-## Build sendiri
+## Build it yourself
 
-Butuh JDK 17+, Android SDK 34, dan Gradle 8.14 atau lebih baru.
+You need JDK 17+, Android SDK 34 and Gradle 8.14 or newer.
 
 ```sh
 git clone https://github.com/seaghost80/kilatdown.git
 cd kilatdown
-echo "sdk.dir=/path/ke/android-sdk" > local.properties
+echo "sdk.dir=/path/to/android-sdk" > local.properties
 gradle assembleDebug
-# hasil: app/build/outputs/apk/debug/app-debug.apk (paket com.seaghostcreative.kilatdown.debug)
+# output: app/build/outputs/apk/debug/app-debug.apk (package com.seaghostcreative.kilatdown.debug)
 
-# desktop (tanpa Android SDK):
-gradle -PhanyaDesktop :desktop:run              # jalankan
-gradle -PhanyaDesktop :desktop:packageDeb       # Linux .deb (packageMsi di Windows)
+# desktop (no Android SDK needed):
+gradle -PhanyaDesktop :desktop:run              # run
+gradle -PhanyaDesktop :desktop:packageDeb       # Linux .deb (packageMsi on Windows)
 ```
 
-## Struktur kode
+## Code layout
 
-Tiga modul: `core/` (mesin unduh JVM murni, dipakai bersama), `app/` (Android), `desktop/` (Windows & Linux, Compose Multiplatform).
+Three modules: `core/` (pure-JVM download engine, shared), `app/` (Android), `desktop/` (Windows & Linux, Compose Multiplatform). Code comments are in Indonesian.
 
-| Berkas | Isi |
+| File | Contents |
 |---|---|
-| `Platform.kt` | Antarmuka pembeda Android/desktop (tempat simpan, setelan, penggabung) |
-| `Engine.kt` | Mesin unduh: chunk dinamis, HLS, pembatas bandwidth, retry |
-| `DownloadService.kt` | Foreground service, notifikasi, penjadwal |
-| `YouTubeBridge.kt` | Jembatan ke NewPipeExtractor |
-| `Mp4Merger.kt` | Penggabung video+audio MP4/CMAF manual |
-| `Mux.kt` | Jalur gabung lewat MediaMuxer + validasi hasil |
-| `SslV4.kt` | Soket TLS dengan IPv4 terpatok |
-| `Guard.kt` | Penolakan konten yang dilindungi |
-| `Updater.kt` | Pemeriksa pembaruan dari GitHub Releases |
-| `Repo.kt` / `Model.kt` | Penyimpanan dan model tugas unduh |
-| `MainActivity.kt` / `DownloadAdapter.kt` | Antarmuka Android |
-| `desktop/…/Main.kt`, `Ui.kt`, `Antrian.kt` | Jendela, tray, antarmuka, dan antrian versi desktop |
+| `Platform.kt` | Interface separating Android and desktop (storage, settings, merger) |
+| `Engine.kt` | Download engine: dynamic chunks, HLS, bandwidth limiter, retries |
+| `DownloadService.kt` | Foreground service, notifications, scheduler |
+| `YouTubeBridge.kt` | Bridge to NewPipeExtractor |
+| `InstagramBridge.kt` | Media fetcher for public Instagram accounts |
+| `Torrent.kt` / `Dht.kt` | BitTorrent engine: peers, trackers, magnet, PEX, DHT |
+| `Mp4Merger.kt` | Hand-written MP4/CMAF video+audio merger |
+| `Mux.kt` | Merging through MediaMuxer + output validation |
+| `SslV4.kt` | TLS sockets with pinned IPv4 |
+| `Guard.kt` | Refusal of protected content |
+| `Updater.kt` | Update checker using GitHub Releases |
+| `Repo.kt` / `Model.kt` | Storage and the download task model |
+| `MainActivity.kt` / `DownloadAdapter.kt` | Android interface |
+| `desktop/…/Main.kt`, `Ui.kt`, `Antrian.kt` | Window, tray, interface and queue of the desktop version |
 
-Perjalanan tiap versi dan hasil ujinya tercatat di [`docs/ROADMAP.md`](docs/ROADMAP.md).
+The history of every version and its test results is in [`docs/ROADMAP.md`](docs/ROADMAP.md) (Indonesian).
 
-## Konten yang dilindungi
+## Protected content
 
-KilatDown menolak mengunduh dari **Layar Rumah**, server media pribadi Seaghost Creative, lewat jalan masuk mana pun: domainnya, pola alamat stream-nya, dan jawaban khas servernya. Logikanya ada di [`Guard.kt`](core/src/main/kotlin/com/kilatdown/Guard.kt).
+KilatDown refuses to download from **Layar Rumah**, Seaghost Creative's private media server, through any entry point: its domains, its stream address patterns, and its server's characteristic responses. The logic is in [`Guard.kt`](core/src/main/kotlin/com/kilatdown/Guard.kt).
 
-## Catatan hukum
+## Legal notes
 
-- Bedah IDM dilakukan untuk **riset interoperabilitas dan edukasi**, terhadap installer resmi, tanpa dekompilasi kode dan tanpa menyentuh mekanisme lisensinya. KilatDown tidak memuat kode, aset, atau merek IDM. *Internet Download Manager* adalah merek dagang milik Tonec Inc.; proyek ini tidak berafiliasi dengannya.
-- Gunakan KilatDown sesuai syarat layanan situs yang kamu unduh dan hukum hak cipta yang berlaku.
+- The IDM dissection was done for **interoperability research and education**, on the official installer, without decompiling code and without touching its licensing mechanism. KilatDown contains no IDM code, assets or trademarks. *Internet Download Manager* is a trademark of Tonec Inc.; this project is not affiliated with it.
+- Use KilatDown in line with the terms of service of the sites you download from and the copyright law that applies to you.
 
-## Lisensi
+## License
 
 Copyright © 2026 Seaghost Creative.
 
-KilatDown adalah perangkat lunak bebas di bawah [GPL-3.0-or-later](LICENSE), **dengan syarat tambahan** sesuai pasal 7 GPL-3.0 (lengkapnya di [`NOTICE`](NOTICE)):
+KilatDown is free software under [GPL-3.0-or-later](LICENSE), **with additional terms** under section 7 of GPL-3.0 (full text in [`NOTICE`](NOTICE)):
 
-- **Kredit wajib.** App turunan harus tetap menampilkan *"Based on KilatDown by Seaghost Creative"* beserta tautan repo ini di layar Tentang atau tempat yang setara.
-- **Tandai versi ubahan.** Versi yang diubah tidak boleh mengaku sebagai KilatDown asli atau produk Seaghost Creative.
-- **Nama dan logo tidak ikut dilisensikan.** Nama "KilatDown", nama "Seaghost Creative", dan logo Panah Neon tidak boleh dipakai sebagai nama atau ikon app turunan. App turunan yang dibagikan wajib memakai nama dan ikon sendiri.
+- **Attribution required.** Derived apps must keep showing *"Based on KilatDown by Seaghost Creative"* with a link to this repository on an About screen or equivalent place.
+- **Mark modified versions.** Modified versions must not claim to be the original KilatDown or a Seaghost Creative product.
+- **Name and logo are not licensed.** The name "KilatDown", the name "Seaghost Creative" and the Neon Arrow logo may not be used as the name or icon of a derived app. Distributed derived apps must use their own name and icon.
 
-KilatDown memakai [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0) tanpa modifikasi.
+KilatDown uses [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0) without modification.
 
 ---
 
