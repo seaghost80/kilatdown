@@ -254,6 +254,26 @@ object Engine {
             runTorrentTask(task, maxConn, job, onChange)
             return
         }
+        // === Instagram (akun publik): ganti tautan halaman dengan URL CDN media, lalu unduh biasa ===
+        if (InstagramBridge.isInstagramUrl(task.url)) {
+            val items = InstagramBridge.extract(task.url)
+            if (items.size > 1) {
+                // Carousel: satu tugas per isi, seperti rip playlist
+                items.forEach { it ->
+                    Repo.add(DownloadTask(url = it.url, fileName = it.fileName, quality = task.quality,
+                        headers = task.headers, userAgent = task.userAgent))
+                }
+                task.status = Status.DONE
+                task.error = "Carousel Instagram: ${items.size} berkas masuk antrian"
+                onChange(task)
+                P.onQueueChanged()
+                return
+            }
+            task.url = items[0].url
+            task.fileName = items[0].fileName
+            onChange(task)
+            // lanjut ke pipeline chunk biasa (MP4 progresif berisi video+audio / JPG)
+        }
         // === v0.3 mode video: YouTube (NewPipeExtractor) & HLS/m3u8 ===
         if (isYouTubeUrl(task.url)) {
             // Rip playlist: pecah jadi task per-video dengan setting auth/kualitas yang sama

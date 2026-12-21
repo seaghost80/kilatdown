@@ -16,6 +16,9 @@ import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
 
 fun main(args: Array<String>) {
+    // HttpURLConnection JDK diam-diam membuang header "Sec-…"; Instagram butuh Sec-Fetch-Mode
+    // untuk menyajikan data postingan. Harus dipasang sebelum koneksi HTTP pertama.
+    System.setProperty("sun.net.http.allowRestrictedHeaders", "true")
     val platform = DesktopPlatform { Antrian.kick() }
     Kilat.platform = platform
     Aksi.platform = platform

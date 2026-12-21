@@ -23,4 +23,8 @@ dependencies {
     testImplementation("org.json:json:20261213")
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // sama dengan desktop (Main.kt): JDK tak membuang header Sec-Fetch-Mode (Instagram)
+    systemProperty("sun.net.http.allowRestrictedHeaders", "true")
+}

@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 
 /**
  * Uji NYATA di internet — tidak ikut `:core:test` biasa. Jalan hanya bila
- * `KILAT_UJI_NYATA=<magnet atau jalur .torrent>` dan `KILAT_UJI_DIR=<folder>`.
+ * `KILAT_UJI_NYATA=<magnet, jalur .torrent, atau URL mis. Reels Instagram publik>` dan `KILAT_UJI_DIR=<folder>`.
  * Log mesin + progres ditulis ke `<folder>/nyata.log`. Gunakan konten legal/terbuka.
  */
 class TorrentNyataTest {
@@ -23,6 +23,7 @@ class TorrentNyataTest {
         val log = File(dir, "nyata.log")
         fun tulis(s: String) = synchronized(log) { log.appendText("${System.currentTimeMillis() / 1000} $s\n") }
         Kilat.platform = NyataPlatform(dir, ::tulis)
+        SslV4.supported = false // seperti desktop: pin IPv4 hanya untuk soket Android
         Engine.Limiter.kbps = 0
         val task = DownloadTask(url = src, fileName = "")
         val latch = CountDownLatch(1)
