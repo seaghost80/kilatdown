@@ -729,7 +729,7 @@ class MainActivity : AppCompatActivity() {
         val mime = runCatching { contentResolver.getType(asli) }.getOrNull()
             ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
             ?: Engine.guessMime(t.fileName)
-        // Laporan jhony 21 Des (OPPO): pemutar terbuka tapi GAGAL memutar video YouTube, padahal dari folder bisa.
+        // Laporan pengguna 21 Des (HP OPPO): pemutar terbuka tapi GAGAL memutar video YouTube, padahal dari folder bisa.
         // Sebagian pemutar bawaan tak sanggup membaca URI koleksi Unduhan (content://media/…/downloads/ID);
         // ID yang sama berlaku di koleksi Video/Audio/Gambar MediaStore -> coba URI itu dulu, lalu URI asli.
         val calon = listOfNotNull(mediaUri(asli, mime), asli).distinct()
