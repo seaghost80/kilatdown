@@ -17,13 +17,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Buat rilis (pre-release)
+      - name: Buat rilis
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+        # rilis resmi (bukan pre-release); tanda "Latest" tetap milik rilis Android
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --prerelease --title "KilatDown Desktop ${TAG#desktop-v}" \
+            gh release create "$TAG" --latest=false --title "KilatDown Desktop ${TAG#desktop-v}" \
               --notes-file "docs/rilis-desktop/$TAG.md"
 
   bangun:
