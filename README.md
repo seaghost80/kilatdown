@@ -8,7 +8,7 @@
 
 *Seaghost Creative · Reverse Engineering Lab · Project #001*
 
-![Version](https://img.shields.io/badge/version-0.7.0-2BE08A)
+![Version](https://img.shields.io/badge/version-0.7.1-2BE08A)
 ![Android](https://img.shields.io/badge/Android-13%2B%20(API%2033)-3ddc84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7f52ff?logo=kotlin&logoColor=white)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)

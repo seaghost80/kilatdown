@@ -207,5 +207,11 @@ Uji pertama di internet sungguhan: film terbuka Blender **Big Buck Bunny** lewat
 - **Percobaan 4 SELESAI**: 276 MB dalam ±3,6 menit (dulu ±14 menit; rata-rata ±1,3 MB/s, puncak ±2,2 MB/s), mp4 terdekode penuh oleh ffmpeg tanpa galat.
 - **Uji core tetap luring**: `TorrentTest` mematikan bootstrap DHT publik di `@BeforeTest` (DHT kini dipanggil lebih sering — tanpa itu uji bertanya ke internet dan berjalan bermenit-menit).
 
+## Android 0.7.1 + Desktop 0.9.1 (21 Des 2026)
+- Bilah per koneksi (`lanes`/`laneParts`, antrean potongan diselang per jalur), Instagram publik (`InstagramBridge`),
+  lanjut sesudah gagal (part tak disapu, `subParts` YouTube), kualitas bawaan 480p, label tahap YouTube,
+  dua bahasa (`tr(id, en)`, Inggris bawaan), dialog Tambah tanpa tombol ganda.
+- Catatan rilis: docs/rilis-android/v0.7.1.md, docs/rilis-desktop/desktop-v0.9.1.md.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.
