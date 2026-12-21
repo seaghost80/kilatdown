@@ -433,12 +433,14 @@ class MainActivity : AppCompatActivity() {
             this, android.R.layout.simple_spinner_dropdown_item, qLabels
         )
         spinQ.setSelection(5) // bawaan 480p
-        MaterialAlertDialogBuilder(this)
+        // Tombol "Tambah URL" di bawah disembunyikan selama dialog terbuka: dulu terlihat aktif
+        // di bawah dialog, salah pencet = dialog tertutup & URL yang ditempel hilang
+        val fab = findViewById<com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton>(R.id.fabAdd)
+        fab.hide()
+        val dlg = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.add_title)
             .setView(view)
-            .setNeutralButton(R.string.btn_pilih_torrent) { _, _ ->
-                pilihTorrentLauncher.launch(arrayOf("*/*"))
-            }
+            .setOnDismissListener { fab.show() }
             .setPositiveButton(R.string.btn_add) { _, _ ->
                 // Batch: satu URL per baris; lewati yang duplikat masih aktif
                 val qTok = when (spinQ.selectedItemPosition) {
@@ -454,7 +456,13 @@ class MainActivity : AppCompatActivity() {
                 DownloadService.start(this)
             }
             .setNegativeButton(R.string.btn_cancel, null)
-            .show()
+            .create()
+        dlg.setCanceledOnTouchOutside(false) // ketuk di luar tak membuang URL yang sudah ditempel
+        view.findViewById<android.view.View>(R.id.btnTorrent).setOnClickListener {
+            dlg.dismiss()
+            pilihTorrentLauncher.launch(arrayOf("*/*"))
+        }
+        dlg.show()
     }
 
     /** Salin berkas .torrent hasil SAF ke workDir/torrents lalu jadikan task unduhan.

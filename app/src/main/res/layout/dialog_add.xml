@@ -15,6 +15,15 @@
         android:minHeight="120dp"
         android:minLines="3" />
 
+    <!-- Pilihan torrent di ATAS (dekat kotak URL), jauh dari tombol Batal/Tambah di bawah -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnTorrent"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="@string/btn_pilih_torrent_atas" />
+
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -27,4 +36,5 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp" />
+
 </LinearLayout>
