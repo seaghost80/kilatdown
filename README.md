@@ -58,6 +58,7 @@ The key is **dynamic segmentation**: a slow connection is never allowed to hold 
 - **HLS/m3u8** downloader: picks the best variant, downloads segments in parallel, supports `BYTERANGE` and fMP4 (`EXT-X-MAP`), refuses DRM with a clear message
 - **YouTube** via NewPipeExtractor, including whole playlists
 - **Instagram** (public accounts): Reels, videos, photos and carousels; share straight from the Instagram app (0.7.1)
+- **Optional Instagram login** (Android, 0.7.3) for posts Instagram refuses to show without an account, such as age-restricted ones. Public posts still download without it. Instagram may restrict accounts used with downloaders, so avoid your main account
 - **Home-made MP4 merger** (`Mp4Merger.kt`): separate video and audio into one file, progressive and CMAF/fMP4, no ffmpeg needed
 - Quality from 2160p down to 360p or audio only; **480p by default**, so nobody downloads a huge 4K file by accident (0.7.1)
 
@@ -75,6 +76,8 @@ The key is **dynamic segmentation**: a slow connection is never allowed to hold 
 - Update banner: tells you when a new version is on GitHub, downloads it, and opens the Android installer (only when you tap Update)
 
 **Privacy.** Once a day, together with the update check, KilatDown sends its version number and a random ID (created once at install) to `aplikasi.seaghostcreative.com`, so we know how many installs are active. No name, account, download addresses or file lists are sent. The full code is in `Updater.kt`.
+
+If you choose to log in to Instagram, you do it on Instagram's own page inside the app. KilatDown does not read your password. The session stays in the app's storage on the phone, is excluded from backups, is only sent to Instagram, and is removed with ⋮ › Log out of Instagram.
 
 **Everyday use**
 - Automatic categories in `Download/KilatDown/{Video,Audio,Arsip,Aplikasi,Dokumen,Gambar,...}`

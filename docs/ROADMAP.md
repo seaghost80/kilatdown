@@ -221,7 +221,8 @@ Uji pertama di internet sungguhan: film terbuka Blender **Big Buck Bunny** lewat
 - "Salin URL", cek duplikat, dan unduhan berulang memakai tautan asli.
 - Uji nyata: `KILAT_UJI_IG=1 KILAT_UJI_DIR=<folder>` → `TorrentNyataTest.instagramNyata`. Belum dicoba di HP.
 
-## Android 0.7.3 (26 Des 2026, uji — belum rilis)
+## Android 0.7.3 + Desktop 0.9.2 (26 Des 2026)
+- Desktop 0.9.2 = perbaikan mesin 0.7.2 (alasan penolakan Instagram, tautan kedaluwarsa diambil ulang), tanpa login.
 - **Masuk Instagram (opsional)**: menu ⋮ › Masuk Instagram membuka halaman login asli di WebView (`LoginInstagramActivity`).
   Tanpa login tetap dicoba dulu; sesi (`InstagramBridge.sesi`) hanya dipakai bila ditolak, lewat `/api/v1/media/<id>/info/`.
 - Kuki hanya di penyimpanan WebView app, tidak ikut cadangan (`xml/aturan_cadangan*`), hanya dikirim ke www.instagram.com tanpa

@@ -57,6 +57,7 @@ Kuncinya ada di **segmentasi dinamis**: koneksi yang lambat tidak dibiarkan mena
 - **YouTube** lewat NewPipeExtractor, termasuk rip playlist
 - **Penggabung MP4 buatan sendiri** (`Mp4Merger.kt`): video dan audio terpisah jadi satu berkas, mode progresif maupun CMAF/fMP4, tanpa ffmpeg
 - **Instagram** (akun publik): Reels, video, foto, dan carousel; bagikan langsung dari app Instagram (0.7.1)
+- **Masuk Instagram, opsional** (Android, 0.7.3) untuk postingan yang tidak ditampilkan Instagram tanpa akun, misalnya yang dibatasi usia. Postingan publik tetap diunduh tanpa login. Instagram bisa membatasi akun yang dipakai mengunduh, jadi hindari akun utama
 - Pilihan kualitas 2160p…360p atau audio saja; bawaan **480p** supaya tak tanpa sadar mengunduh 4K berukuran raksasa (0.7.1)
 
 **Torrent**
@@ -73,6 +74,8 @@ Kuncinya ada di **segmentasi dinamis**: koneksi yang lambat tidak dibiarkan mena
 - Banner pembaruan: memberi tahu bila ada versi baru di GitHub, mengunduh, dan membuka penginstal Android (hanya bila kamu menekan Perbarui)
 
 **Privasi.** Sekali sehari, bersamaan dengan cek pembaruan, KilatDown mengirim nomor versinya dan sebuah ID acak (dibuat sekali saat dipasang) ke `aplikasi.seaghostcreative.com`, supaya kami tahu berapa pemasangan yang aktif. Tidak ada nama, akun, alamat yang diunduh, atau daftar file yang dikirim. Kode lengkapnya ada di `Updater.kt`.
+
+Kalau kamu memilih masuk Instagram, login dilakukan di halaman Instagram sendiri di dalam app. KilatDown tidak membaca sandimu. Sesinya tersimpan di penyimpanan app di HP, tidak ikut cadangan, hanya dikirim ke Instagram, dan dihapus lewat ⋮ › Keluar dari Instagram.
 
 **Sehari-hari**
 - Kategori otomatis ke `Download/KilatDown/{Video,Audio,Arsip,Aplikasi,Dokumen,Gambar,...}`
