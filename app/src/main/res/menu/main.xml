@@ -30,6 +30,10 @@
             android:checkable="true"
             android:title="@string/menu_ipv4"
             app:showAsAction="never" />
+        <item
+            android:id="@+id/action_instagram"
+            android:title="@string/menu_instagram_masuk"
+            app:showAsAction="never" />
     </group>
     <group android:id="@+id/grp_list">
         <item

@@ -15,11 +15,18 @@ import java.net.URL
  * media di <script data-sjs> (objek `xig_polaris_media.if_not_gated_logged_out`). Dari situ:
  * `video_versions[0].url` = MP4 progresif berisi video+audio (bisa diunduh multi-koneksi),
  * `image_versions2.candidates[0]` = foto resolusi tertinggi, `carousel_media` = isi carousel.
- * Akun privat, Story, dan pembatasan anonim Instagram tidak bisa ditembus: pesan galatnya jujur.
+ * Bila cara tanpa login ditolak dan pengguna sudah masuk ([sesi]), data diminta sebagai akun itu:
+ * yang terbuka hanya apa yang memang boleh dilihat akun tersebut. Story belum didukung.
  */
 object InstagramBridge {
     private const val UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    /** Kuki + UA milik sesi login pengguna sendiri. toString disamarkan supaya tak bocor ke log. */
+    class Sesi(val kuki: String, val ua: String) { override fun toString() = "Sesi(***)" }
+
+    /** Diisi platform yang punya layar login (Android); null = platform tanpa login. */
+    @Volatile var sesi: (() -> Sesi?)? = null
 
     /** Satu berkas media: URL CDN langsung + nama berkas (tanpa ekstensi diganti engine). */
     data class Item(val url: String, val fileName: String, val isVideo: Boolean)
@@ -39,10 +46,63 @@ object InstagramBridge {
     fun extract(url: String): List<Item> {
         val code = shortcode(url) ?: shortcode(resolveShare(url))
             ?: throw RuntimeException(tr("Tautan Instagram ini bukan postingan/Reels (Story & profil belum didukung)", "This Instagram link is not a post or Reel (Stories and profiles are not supported)"))
-        val html = fetch("https://www.instagram.com/p/$code")
-        val media = findMedia(html)
-            ?: throw RuntimeException(alasanDitolak(code))
-        return items(media, code)
+        // Tanpa login dulu: akun pengguna hanya dipakai bila memang perlu
+        val gagal = try {
+            findMedia(fetch("https://www.instagram.com/p/$code"))?.let { return items(it, code) }
+            null
+        } catch (e: java.io.IOException) { throw e } catch (e: RuntimeException) { e }
+        sesi?.invoke()?.let { return items(mediaMasuk(code, it), code) }
+        val pesan = gagal?.message ?: alasanDitolak(code)
+        throw RuntimeException(pesan + if (sesi == null) "" else
+            tr(" Kalau postingan ini terbuka di akunmu, coba menu ⋮ › Masuk Instagram.",
+                " If your account can open this post, try menu ⋮ › Log in to Instagram."))
+    }
+
+    /** Kode postingan → id media (base64 URL-safe, 11 huruf pertama). */
+    internal fun idMedia(code: String): String {
+        val abjad = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        var n = java.math.BigInteger.ZERO
+        for (c in code.take(11)) n = n.shiftLeft(6).add(java.math.BigInteger.valueOf(abjad.indexOf(c).toLong()))
+        return n.toString()
+    }
+
+    private fun mediaMasuk(code: String, s: Sesi): JSONObject {
+        val c = open("https://www.instagram.com/api/v1/media/${idMedia(code)}/info/")
+        try {
+            c.instanceFollowRedirects = false // kuki sesi tidak boleh terbawa ke alamat lain
+            c.setRequestProperty("User-Agent", s.ua)
+            c.setRequestProperty("Accept", "*/*")
+            c.setRequestProperty("Sec-Fetch-Mode", "cors")
+            c.setRequestProperty("X-IG-App-ID", "936619743392459") // id aplikasi web Instagram (umum)
+            c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+            c.setRequestProperty("Referer", "https://www.instagram.com/p/$code/")
+            Regex("(?:^|; )csrftoken=([^;]+)").find(s.kuki)?.let { c.setRequestProperty("X-CSRFToken", it.groupValues[1]) }
+            c.setRequestProperty("Cookie", s.kuki)
+            val status = c.responseCode
+            val aliran = if (status >= 400) c.errorStream else c.inputStream
+            return uraiMasuk(status, aliran?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty())
+        } finally { c.disconnect() }
+    }
+
+    /** Uraikan jawaban media/info sebagai pengguna yang login; internal untuk uji. */
+    internal fun uraiMasuk(status: Int, body: String): JSONObject {
+        val o = runCatching { JSONObject(body) }.getOrNull()
+        if (status == 200) o?.optJSONArray("items")?.optJSONObject(0)?.let { return it }
+        val pesan = o?.optString("message").orEmpty()
+        throw RuntimeException(when {
+            pesan.contains("challenge") || pesan.contains("checkpoint") ->
+                tr("Instagram minta verifikasi akun. Buka aplikasi Instagram, selesaikan verifikasinya, lalu coba lagi.",
+                    "Instagram wants to verify your account. Complete it in the Instagram app, then try again.")
+            status in 300..399 || status == 401 || pesan == "login_required" ->
+                tr("Sesi Instagram sudah berakhir. Pilih menu ⋮ › Keluar dari Instagram, lalu masuk lagi.",
+                    "Your Instagram session has ended. Use menu ⋮ › Log out of Instagram, then log in again.")
+            status == 429 -> tr("Instagram sedang membatasi akunmu. Tunggu beberapa jam sebelum mencoba lagi.",
+                "Instagram is rate-limiting your account. Wait a few hours before trying again.")
+            o?.optString("title").orEmpty().isNotBlank() || status == 404 || pesan == "geoblock_required" ->
+                tr("Akun Instagram yang masuk juga tidak boleh melihat postingan ini. ", "The logged-in account may not view this post either. ") +
+                    alasan(status, body)
+            else -> tr("Instagram menolak permintaan akunmu", "Instagram rejected your account's request") + " (HTTP $status${if (pesan.isBlank()) "" else ": ${pesan.take(80)}"})"
+        })
     }
 
     /** Halaman postingan kosong tanpa sebab; layanan oEmbed publik Instagram menyebut alasannya. */
@@ -68,10 +128,10 @@ object InstagramBridge {
         if (status >= 400 && (o?.optString("blocks_logging_data").orEmpty().contains("AGE") || USIA_RE.containsMatchIn(judul))) {
             val usia = USIA_RE.find(judul)?.groupValues?.get(1)
             return if (usia != null)
-                tr("Akun ini membatasi usia penonton (minimal $usia tahun). KilatDown membuka Instagram tanpa login, jadi tidak bisa mengambilnya.",
-                    "This account limits viewers by age ($usia or older). KilatDown opens Instagram without a login, so it cannot fetch this post.")
-            else tr("Akun ini membatasi usia penonton. KilatDown membuka Instagram tanpa login, jadi tidak bisa mengambilnya.",
-                "This account limits viewers by age. KilatDown opens Instagram without a login, so it cannot fetch this post.")
+                tr("Akun ini membatasi usia penonton (minimal $usia tahun).",
+                    "This account limits viewers by age ($usia or older).")
+            else tr("Akun ini membatasi usia penonton.",
+                "This account limits viewers by age.")
         }
         if (pesan == "geoblock_required")
             return tr("Pemilik akun membatasi siapa yang bisa melihat postingan ini", "The account owner limits who can see this post") +

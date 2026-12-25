@@ -17,6 +17,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Kilat.platform = AndroidPlatform(this)
+        InstagramBridge.sesi = { SesiInstagram.baca(this) }
         Tema.apply() // bawaan gelap; terang hanya bila dipilih di menu
         // Preferensi IPv4 harus di-set SEBELUM kelas InetAddress termuat (init statis),
         // jadi tempatnya di sini: sangat awal dalam siklus hidup proses.

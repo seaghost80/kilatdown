@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 ke bawah: sesi Instagram (kuki WebView) tidak ikut cadangan Google -->
+<full-backup-content>
+    <exclude domain="root" path="app_webview" />
+    <exclude domain="sharedpref" path="instagram.xml" />
+</full-backup-content>

@@ -56,4 +56,6 @@
     <string name="update_ready">Pasang sekarang</string>
     <string name="menu_light_theme">Tema terang</string>
     <string name="label_quality">Kualitas (video YouTube/HLS):</string>
+    <string name="menu_instagram_masuk">Masuk Instagram</string>
+    <string name="menu_instagram_keluar">Keluar dari Instagram</string>
 </resources>

@@ -221,5 +221,13 @@ Uji pertama di internet sungguhan: film terbuka Blender **Big Buck Bunny** lewat
 - "Salin URL", cek duplikat, dan unduhan berulang memakai tautan asli.
 - Uji nyata: `KILAT_UJI_IG=1 KILAT_UJI_DIR=<folder>` → `TorrentNyataTest.instagramNyata`. Belum dicoba di HP.
 
+## Android 0.7.3 (26 Des 2026, uji — belum rilis)
+- **Masuk Instagram (opsional)**: menu ⋮ › Masuk Instagram membuka halaman login asli di WebView (`LoginInstagramActivity`).
+  Tanpa login tetap dicoba dulu; sesi (`InstagramBridge.sesi`) hanya dipakai bila ditolak, lewat `/api/v1/media/<id>/info/`.
+- Kuki hanya di penyimpanan WebView app, tidak ikut cadangan (`xml/aturan_cadangan*`), hanya dikirim ke www.instagram.com tanpa
+  mengikuti pengalihan, tidak dicatat di log. Jangan ubah sifat-sifat ini.
+- Sesudah masuk, unduhan Instagram yang gagal dicoba ulang otomatis. Desktop belum punya layar login.
+- BELUM diuji dengan akun sungguhan maupun di HP.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

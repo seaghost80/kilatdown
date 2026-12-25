@@ -58,4 +58,6 @@
     <string name="update_ready">Install now</string>
     <string name="menu_light_theme">Light theme</string>
     <string name="label_quality">Quality (YouTube/HLS video):</string>
+    <string name="menu_instagram_masuk">Log in to Instagram</string>
+    <string name="menu_instagram_keluar">Log out of Instagram</string>
 </resources>

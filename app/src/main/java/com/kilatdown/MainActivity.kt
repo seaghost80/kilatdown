@@ -240,6 +240,8 @@ class MainActivity : AppCompatActivity() {
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(R.id.action_ipv4)?.isChecked = Repo.isIpv4Only()
         menu.findItem(R.id.action_light_theme)?.isChecked = Repo.isLightTheme()
+        menu.findItem(R.id.action_instagram)?.setTitle(
+            if (SesiInstagram.masuk(this)) R.string.menu_instagram_keluar else R.string.menu_instagram_masuk)
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -251,6 +253,7 @@ class MainActivity : AppCompatActivity() {
             R.id.action_resume_all -> DownloadService.resumeAll(this)
             R.id.action_clear_done -> clearDone()
             R.id.action_about -> showAbout()
+            R.id.action_instagram -> tanyaInstagram()
             R.id.action_light_theme -> run { Repo.setLightTheme(!Repo.isLightTheme()); Tema.apply() } // layar dibuat ulang otomatis
             R.id.action_ipv4 -> {
                 val now = !Repo.isIpv4Only()
@@ -413,6 +416,37 @@ class MainActivity : AppCompatActivity() {
                 getString(if (t.status == Status.DONE) R.string.del_msg_done else R.string.del_msg_partial)
             )
             .setPositiveButton(R.string.act_delete) { _, _ -> onItemDelete(t) }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
+    }
+
+    private val loginInstagram = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { hasil ->
+        if (hasil.resultCode != RESULT_OK) return@registerForActivityResult
+        Toast.makeText(this, tr("Instagram sudah masuk", "Logged in to Instagram"), Toast.LENGTH_SHORT).show()
+        // unduhan Instagram yang tadi ditolak langsung dicoba lagi dengan sesi baru
+        val ulang = synchronized(Repo) { Repo.tasks.toList() }
+            .filter { it.status == Status.ERROR && InstagramBridge.isInstagramUrl(it.asal) }
+        ulang.forEach { it.status = Status.QUEUED; it.userPaused = false; it.error = null }
+        if (ulang.isNotEmpty()) { Repo.touch(force = true); DownloadService.start(this) }
+    }
+
+    private fun tanyaInstagram() {
+        val sudah = SesiInstagram.masuk(this)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(if (sudah) R.string.menu_instagram_keluar else R.string.menu_instagram_masuk)
+            .setMessage(if (sudah) tr("Sesi Instagram dihapus dari KilatDown.", "The Instagram session is removed from KilatDown.")
+                else tr("Untuk postingan yang hanya terbuka sesudah login, misalnya yang dibatasi usia.\n\n" +
+                    "Kamu login di halaman Instagram asli. KilatDown tidak membaca sandimu; sesinya hanya disimpan di HP ini.\n\n" +
+                    "Risiko: Instagram bisa membatasi akun yang dipakai untuk mengunduh. Sebaiknya jangan pakai akun utama.",
+                    "For posts that only open after logging in, such as age-limited ones.\n\n" +
+                    "You log in on Instagram's own page. KilatDown does not read your password; the session stays on this phone.\n\n" +
+                    "Risk: Instagram may restrict accounts used for downloading. Better not use your main account."))
+            .setPositiveButton(if (sudah) tr("Keluar", "Log out") else tr("Lanjut", "Continue")) { _, _ ->
+                if (sudah) SesiInstagram.keluar(this)
+                else loginInstagram.launch(Intent(this, LoginInstagramActivity::class.java))
+            }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
     }

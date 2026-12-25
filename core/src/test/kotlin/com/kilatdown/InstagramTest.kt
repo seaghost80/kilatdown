@@ -106,4 +106,17 @@ class InstagramTest {
         val lama = JSONObject(t.toJson().toString()).apply { remove("sourceUrl"); remove("sourceIndex") }
         assertEquals("https://cdn.example/v.mp4", DownloadTask.fromJson(lama).asal)
     }
+
+    @Test fun jawabanSesudahLogin() {
+        assertEquals("3038227208318201999", InstagramBridge.idMedia("Cop84x6u7CP")) // cocok dengan media_id oEmbed
+        val ok = InstagramBridge.uraiMasuk(200, """{"items":[{"code":"X","video_versions":[{"url":"https://a/v.mp4"}]}],"status":"ok"}""")
+        assertEquals("X", ok.getString("code"))
+        fun galat(s: Int, b: String) = runCatching { InstagramBridge.uraiMasuk(s, b) }.exceptionOrNull()!!.message!!
+        val habis = galat(401, """{"message":"login_required","status":"fail"}""")
+        assertEquals(habis, galat(302, ""))
+        assertTrue(habis != galat(400, """{"message":"challenge_required"}"""))
+        assertTrue("25" in galat(400, """{"message":"geoblock_required","title":"People under 25 can't see this content"}"""))
+        assertTrue("HTTP 500" in galat(500, "<html>"))
+        assertFalse("rahasia" in InstagramBridge.Sesi("sessionid=rahasia", "ua").toString())
+    }
 }
