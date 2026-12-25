@@ -160,7 +160,7 @@ fun keBaris(t: DownloadTask): Baris {
     return Baris(
         t.id, namaTampil(t), kategoriTugas(t), t.status, ukuran, ket, t.progress(),
         t.status == Status.RUNNING || (t.status != Status.DONE && t.downloadedBytes > 0),
-        t.totalSize <= 0 && t.status == Status.RUNNING, t.savedPath, t.url,
+        t.totalSize <= 0 && t.status == Status.RUNNING, t.savedPath, t.asal,
         t.laneProgress()?.toList(),
     )
 }
@@ -214,7 +214,7 @@ object Aksi {
         lastBlocked = ditolak.size
         val aktif = synchronized(Repo) { Repo.tasks.toList() }
             .filter { it.status == Status.QUEUED || it.status == Status.RUNNING || it.status == Status.PAUSED }
-            .map { it.url }.toSet()
+            .map { it.asal }.toSet()
         var n = 0
         baris.forEach { u ->
             if (u !in aktif) {
@@ -697,7 +697,7 @@ private fun DialogProperti(k: Keadaan, id: String) {
                 SelectionContainer {
                     Column {
                         Info(tr("Nama", "Name"), namaTampil(t))
-                        Info("URL", t.url)
+                        Info("URL", t.asal)
                         t.savedPath?.let { Info(tr("Tersimpan", "Saved"), it) }
                         if (t.totalSize > 0) Info(tr("Ukuran", "Size"), fmtSize(t.totalSize))
                         t.sha256?.let { Info("SHA-256", it) }

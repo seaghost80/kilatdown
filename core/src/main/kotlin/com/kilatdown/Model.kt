@@ -71,9 +71,14 @@ class DownloadTask(
     var repeatRule: String? = null, // "D HH:mm" harian / "W<d> HH:mm" mingguan (d ISO 1=Sen..7=Min)
     var nextRepeatAt: Long? = null, // epoch ms kejadian berulang berikutnya
     var torrentDone: String? = null, // base64 bitmap piece torrent yang sudah selesai (resume)
+    var sourceUrl: String? = null,  // tautan halaman asli bila [url] sudah diganti alamat CDN sementara
+    var sourceIndex: Int = -1,      // urutan berkas di carousel Instagram; -1 = belum dipilih
     val chunks: MutableList<Chunk> = mutableListOf(),
     val addedAt: Long = System.currentTimeMillis()
 ) {
+    /** Tautan yang ditempel pengguna (halaman postingan/video), bukan alamat CDN sementara. */
+    val asal: String get() = sourceUrl ?: url
+
     val downloadedBytes: Long
         get() = maxOf(chunks.sumOf { it.done }, transientDone)
 
@@ -201,6 +206,8 @@ class DownloadTask(
         put("repeatRule", repeatRule ?: JSONObject.NULL)
         put("nextRepeatAt", nextRepeatAt ?: JSONObject.NULL)
         put("torrentDone", torrentDone ?: JSONObject.NULL)
+        put("sourceUrl", sourceUrl ?: JSONObject.NULL)
+        put("sourceIndex", sourceIndex)
         put("lanes", lanes)
         val arr = JSONArray(); chunks.forEach { arr.put(it.toJson()) }
         put("chunks", arr)
@@ -229,7 +236,9 @@ class DownloadTask(
                 sha256 = if (o.isNull("sha256")) null else o.optString("sha256", null),
                 repeatRule = if (o.isNull("repeatRule")) null else o.optString("repeatRule", null),
                 nextRepeatAt = o.optLong("nextRepeatAt", 0L).takeIf { it > 0 },
-                torrentDone = if (o.isNull("torrentDone")) null else o.optString("torrentDone", null)
+                torrentDone = if (o.isNull("torrentDone")) null else o.optString("torrentDone", null),
+                sourceUrl = if (o.isNull("sourceUrl")) null else o.optString("sourceUrl", null),
+                sourceIndex = o.optInt("sourceIndex", -1)
             )
             t.lanes = o.optInt("lanes", 0)
             val carr = o.optJSONArray("chunks")

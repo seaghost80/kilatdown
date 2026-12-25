@@ -191,7 +191,7 @@ class MainActivity : AppCompatActivity() {
         if (lines.isEmpty()) return 0
         val activeUrls = synchronized(Repo) { Repo.tasks.toList() }
             .filter { it.status == Status.QUEUED || it.status == Status.RUNNING || it.status == Status.PAUSED }
-            .map { it.url }.toSet()
+            .map { it.asal }.toSet()
         var added = 0
         lines.forEach { u ->
             if (u !in activeUrls) {
@@ -419,8 +419,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun copyUrl(t: DownloadTask) {
         val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("url", t.url))
-        offeredClipboardUrls.add(t.url) // jangan ditawarkan balik saat app dibuka lagi
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("url", t.asal))
+        offeredClipboardUrls.add(t.asal) // jangan ditawarkan balik saat app dibuka lagi
         Toast.makeText(this, tr("URL disalin", "URL copied"), Toast.LENGTH_SHORT).show()
     }
 

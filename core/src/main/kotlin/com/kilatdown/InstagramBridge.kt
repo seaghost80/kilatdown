@@ -41,13 +41,56 @@ object InstagramBridge {
             ?: throw RuntimeException(tr("Tautan Instagram ini bukan postingan/Reels (Story & profil belum didukung)", "This Instagram link is not a post or Reel (Stories and profiles are not supported)"))
         val html = fetch("https://www.instagram.com/p/$code")
         val media = findMedia(html)
-            ?: throw RuntimeException(
-                tr("Instagram tidak memberi data postingan ini: akun privat, perlu login, " +
-                    "atau sedang dibatasi. Coba lagi beberapa menit lagi.",
-                    "Instagram did not return this post: private account, login required, " +
-                    "or rate-limited. Try again in a few minutes.")
-            )
+            ?: throw RuntimeException(alasanDitolak(code))
         return items(media, code)
+    }
+
+    /** Halaman postingan kosong tanpa sebab; layanan oEmbed publik Instagram menyebut alasannya. */
+    private fun alasanDitolak(code: String): String {
+        val (status, body) = runCatching {
+            val c = open("https://www.instagram.com/api/v1/oembed/?url=https://www.instagram.com/p/$code/")
+            try {
+                val s = c.responseCode
+                val aliran = if (s >= 400) c.errorStream else c.inputStream
+                s to aliran?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            } finally { c.disconnect() }
+        }.getOrDefault(-1 to "")
+        return alasan(status, body)
+    }
+
+    private val USIA_RE = Regex("under (\\d{1,2})", RegexOption.IGNORE_CASE)
+
+    /** Terjemahkan jawaban oEmbed jadi pesan untuk pengguna; internal untuk uji. */
+    internal fun alasan(status: Int, body: String): String {
+        val o = runCatching { JSONObject(body) }.getOrNull()
+        val pesan = o?.optString("message").orEmpty()
+        val judul = o?.optString("title").orEmpty()
+        if (status >= 400 && (o?.optString("blocks_logging_data").orEmpty().contains("AGE") || USIA_RE.containsMatchIn(judul))) {
+            val usia = USIA_RE.find(judul)?.groupValues?.get(1)
+            return if (usia != null)
+                tr("Akun ini membatasi usia penonton (minimal $usia tahun). KilatDown membuka Instagram tanpa login, jadi tidak bisa mengambilnya.",
+                    "This account limits viewers by age ($usia or older). KilatDown opens Instagram without a login, so it cannot fetch this post.")
+            else tr("Akun ini membatasi usia penonton. KilatDown membuka Instagram tanpa login, jadi tidak bisa mengambilnya.",
+                "This account limits viewers by age. KilatDown opens Instagram without a login, so it cannot fetch this post.")
+        }
+        if (pesan == "geoblock_required")
+            return tr("Pemilik akun membatasi siapa yang bisa melihat postingan ini", "The account owner limits who can see this post") +
+                (if (judul.isNotBlank()) ": $judul" else "")
+        if (status == 404 || pesan == "No Media Match")
+            return tr("Postingan tidak ditemukan: sudah dihapus, tautannya salah, atau akunnya privat.",
+                "Post not found: deleted, wrong link, or the account is private.")
+        return tr("Instagram tidak memberi data postingan ini: perlu login atau sedang dibatasi. Coba lagi beberapa menit lagi.",
+            "Instagram did not return this post: login required or rate-limited. Try again in a few minutes.")
+    }
+
+    private val NAMA_RE = Regex("\\[([A-Za-z0-9_-]{5,})](?: (\\d{1,2}))?\\.(?:mp4|jpg)$")
+
+    /** Tautan postingan + urutan carousel dari nama berkas buatan [items], untuk tugas versi lama. */
+    internal fun asalDariNama(url: String, fileName: String): Pair<String, Int>? {
+        val host = runCatching { URL(url).host.lowercase() }.getOrDefault("")
+        if (!host.endsWith(".cdninstagram.com") && !host.endsWith(".fbcdn.net")) return null
+        val m = NAMA_RE.find(fileName) ?: return null
+        return "https://www.instagram.com/p/${m.groupValues[1]}/" to ((m.groupValues[2].toIntOrNull() ?: 1) - 1)
     }
 
     /** Uraikan HTML halaman postingan; publik untuk uji. */

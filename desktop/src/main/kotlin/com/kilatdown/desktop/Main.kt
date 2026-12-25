@@ -57,7 +57,7 @@ fun main(args: Array<String>) {
     }
 
     val ditawarkan = mutableSetOf<String>()
-    synchronized(Repo) { Repo.tasks.forEach { ditawarkan.add(it.url) } }
+    synchronized(Repo) { Repo.tasks.forEach { ditawarkan.add(it.asal) } }
 
     application {
         var tampil by remember { mutableStateOf(true) }

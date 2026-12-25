@@ -242,6 +242,34 @@ object Engine {
         }
     }
 
+    /**
+     * Alamat CDN Instagram/YouTube hanya berlaku beberapa jam/hari. Bila sudah lewat waktunya atau
+     * ditolak server, kembali ke tautan halaman supaya alamat baru diambil; potongan yang sudah
+     * terunduh tetap dipakai selama ukuran & penanda berkasnya sama.
+     */
+    private fun segarkanTautan(task: DownloadTask) {
+        if (task.sourceUrl == null) {
+            // tugas dari versi <= 0.7.1 tak menyimpan tautan asli: baca dari nama berkasnya
+            val (src, i) = InstagramBridge.asalDariNama(task.url, task.fileName) ?: return
+            task.sourceUrl = src; task.sourceIndex = i
+        }
+        val src = task.sourceUrl ?: return
+        if (src == task.url) return
+        if (!tautanKedaluwarsa(task.url) && probe(task.url, task).size > 0) return
+        Log.i(TAG, "alamat sementara tak berlaku, ambil ulang dari $src")
+        task.url = src
+    }
+
+    private val OE_RE = Regex("[?&]oe=([0-9A-Fa-f]{8})(?:&|$)")
+    private val EXPIRE_RE = Regex("[?&/]expire[=/](\\d{9,11})")
+
+    /** Baca waktu kedaluwarsa di URL CDN: `oe=` (heksadesimal, Instagram) atau `expire=` (YouTube). */
+    internal fun tautanKedaluwarsa(url: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val detik = OE_RE.find(url)?.groupValues?.get(1)?.toLongOrNull(16)
+            ?: EXPIRE_RE.find(url)?.groupValues?.get(1)?.toLongOrNull() ?: return false
+        return nowMs / 1000 > detik - 60
+    }
+
     private fun runTask(
         task: DownloadTask,
         maxConn: Int,
@@ -250,6 +278,7 @@ object Engine {
         finalize: Boolean = true
     ) {
         Guard.check(task.url)
+        segarkanTautan(task)
         // === mode torrent: berkas .torrent (satu berkas per torrent; magnet ditolak jujur) ===
         if (isTorrentSource(task.url)) {
             runTorrentTask(task, maxConn, job, onChange)
@@ -258,11 +287,12 @@ object Engine {
         // === Instagram (akun publik): ganti tautan halaman dengan URL CDN media, lalu unduh biasa ===
         if (InstagramBridge.isInstagramUrl(task.url)) {
             val items = InstagramBridge.extract(task.url)
-            if (items.size > 1) {
+            if (items.size > 1 && task.sourceIndex < 0) {
                 // Carousel: satu tugas per isi, seperti rip playlist
-                items.forEach { it ->
+                items.forEachIndexed { i, it ->
                     Repo.add(DownloadTask(url = it.url, fileName = it.fileName, quality = task.quality,
-                        headers = task.headers, userAgent = task.userAgent))
+                        headers = task.headers, userAgent = task.userAgent,
+                        sourceUrl = task.url, sourceIndex = i))
                 }
                 task.status = Status.DONE
                 task.error = tr("Carousel Instagram: ${items.size} berkas masuk antrian", "Instagram carousel: ${items.size} files added to the queue")
@@ -270,8 +300,12 @@ object Engine {
                 P.onQueueChanged()
                 return
             }
-            task.url = items[0].url
-            task.fileName = items[0].fileName
+            val i = task.sourceIndex.coerceAtLeast(0)
+            val item = items.getOrNull(i)
+                ?: throw RuntimeException(tr("Berkas ini sudah tidak ada di carousel", "This file is no longer in the carousel"))
+            task.sourceUrl = task.url; task.sourceIndex = i
+            task.url = item.url
+            task.fileName = item.fileName
             onChange(task)
             // lanjut ke pipeline chunk biasa (MP4 progresif berisi video+audio / JPG)
         }
@@ -312,7 +346,7 @@ object Engine {
             onChange(task)
             if (doAudio) {
                 val aUrl = pkg.audioUrl ?: throw RuntimeException(tr("Audio tidak tersedia untuk video ini", "No audio available for this video"))
-                task.url = aUrl
+                // task.url tetap halaman videonya: saat dilanjutkan alamat audio diambil baru, progres ada di subParts
                 // null = dijeda/dihentikan: JANGAN simpan berkas setengah jadi sebagai selesai
                 val f = downloadSub(aUrl, maxConn, job, task, onChange, "yta")
                     ?: run { stopClean(task, job, onChange, emptyList()); return }
@@ -328,12 +362,14 @@ object Engine {
             }
             when {
                 pkg.muxedUrl != null -> {
+                    task.sourceUrl = task.url
                     task.url = pkg.muxedUrl
                     if (!safeName.isNullOrBlank()) task.fileName = safeName + tag
                     onChange(task)
                     // lanjut ke pipeline chunk biasa dengan URL stream langsung
                 }
                 pkg.hlsUrl != null -> {
+                    task.sourceUrl = task.url
                     task.url = pkg.hlsUrl
                     if (!safeName.isNullOrBlank()) task.fileName = safeName + tag
                     onChange(task)

@@ -154,7 +154,7 @@ class DownloadService : Service() {
                     touched = true
                 } else if (t.nextRepeatAt != null && t.nextRepeatAt!! <= now) {
                     newChildren.add(DownloadTask(
-                        url = t.url, fileName = "", quality = t.quality,
+                        url = t.asal, fileName = "", quality = t.quality,
                         headers = t.headers, userAgent = t.userAgent, repeatRule = rule
                     ))
                     t.nextRepeatAt = Jadwal.computeNext(rule, now)

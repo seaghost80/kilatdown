@@ -213,5 +213,13 @@ Uji pertama di internet sungguhan: film terbuka Blender **Big Buck Bunny** lewat
   dua bahasa (`tr(id, en)`, Inggris bawaan), dialog Tambah tanpa tombol ganda.
 - Catatan rilis: docs/rilis-android/v0.7.1.md, docs/rilis-desktop/desktop-v0.9.1.md.
 
+## Android 0.7.2 (25 Des 2026, uji — belum rilis)
+- **Alasan penolakan Instagram**: halaman postingan yang ditolak hanya berisi halaman galat umum; sebabnya kini dibaca dari
+  oEmbed publik (`InstagramBridge.alasan`): batas usia, batasan pemilik akun, tidak ditemukan/privat, atau dibatasi.
+- **Tautan asli disimpan** (`sourceUrl`, `sourceIndex`): alamat CDN Instagram/YouTube yang kedaluwarsa (`oe=`/`expire=`) atau
+  ditolak server diambil ulang dari halaman aslinya. Tugas Instagram versi lama dipulihkan dari `[KODE]` di nama berkas.
+- "Salin URL", cek duplikat, dan unduhan berulang memakai tautan asli.
+- Uji nyata: `KILAT_UJI_IG=1 KILAT_UJI_DIR=<folder>` → `TorrentNyataTest.instagramNyata`. Belum dicoba di HP.
+
 ## Berikutnya (v0.7)
 - Rip channel/handle (tab videos via ChannelExtractor), konversi audio mp3 (butuh encoder lib), skema penamaan anti-duplikat penuh, verifikasi perangkat nyata lintas-reboot OPPO + pemutar sistem untuk merge satu-file.

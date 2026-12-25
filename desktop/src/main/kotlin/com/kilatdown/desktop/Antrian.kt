@@ -54,7 +54,7 @@ object Antrian {
                 if (t.status == Status.DONE && t.nextRepeatAt == null) {
                     t.nextRepeatAt = Jadwal.computeNext(rule, now); touched = true
                 } else if (t.nextRepeatAt != null && t.nextRepeatAt!! <= now) {
-                    anak.add(DownloadTask(url = t.url, fileName = "", quality = t.quality,
+                    anak.add(DownloadTask(url = t.asal, fileName = "", quality = t.quality,
                         headers = t.headers, userAgent = t.userAgent, repeatRule = rule))
                     t.nextRepeatAt = Jadwal.computeNext(rule, now); touched = true
                 }

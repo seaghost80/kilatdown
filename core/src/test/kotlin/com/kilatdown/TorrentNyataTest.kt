@@ -52,6 +52,38 @@ class TorrentNyataTest {
         if (!selesai) Engine.stop(task.id, true)
         assertEquals(Status.DONE, task.status, task.error)
     }
+
+    /** `KILAT_UJI_IG=1`: alamat CDN kedaluwarsa diambil ulang & alasan penolakan terbaca (Instagram sungguhan). */
+    @Test fun instagramNyata() {
+        System.getenv("KILAT_UJI_IG") ?: return
+        val dir = File(System.getenv("KILAT_UJI_DIR") ?: return).apply { mkdirs() }
+        val log = File(dir, "ig.log")
+        fun tulis(s: String) = synchronized(log) { log.appendText("$s\n") }
+        Kilat.platform = NyataPlatform(dir, ::tulis)
+        SslV4.supported = false
+        Engine.Limiter.kbps = 0
+        fun jalankan(t: DownloadTask): DownloadTask {
+            val l = CountDownLatch(1)
+            Engine.start(t, 4) { if (it.status == Status.DONE || it.status == Status.ERROR) l.countDown() }
+            l.await(60, TimeUnit.SECONDS)
+            tulis("${t.status} err=${t.error} url=${t.url.take(60)} asal=${t.asal} saved=${t.savedPath}")
+            return t
+        }
+        val basi = "https://scontent-cgk1-1.cdninstagram.com/o1/v/tidak-ada.mp4?oe=60000000"
+        // tugas versi lama (tanpa tautan asli) dan tugas baru dengan isi carousel ke-2
+        val lama = jalankan(DownloadTask(url = basi, fileName = "enbiggen - x [Cop84x6u7CP].mp4"))
+        assertEquals(Status.DONE, lama.status, lama.error)
+        val isi2 = jalankan(DownloadTask(url = basi, fileName = "x", sourceUrl = "https://www.instagram.com/p/BQ0eAlwhDrw/", sourceIndex = 1))
+        assertEquals(Status.DONE, isi2.status, isi2.error)
+        // ditolak server (bukan lewat waktu) juga diambil ulang
+        val tolak = jalankan(DownloadTask(url = basi.substringBefore('?'), fileName = "x", sourceUrl = "https://www.instagram.com/reel/CDUMkliABpa/", sourceIndex = 0))
+        assertEquals(Status.DONE, tolak.status, tolak.error)
+        System.getenv("KILAT_UJI_IG_USIA")?.let { u ->
+            val t = jalankan(DownloadTask(url = u, fileName = ""))
+            assertEquals(Status.ERROR, t.status)
+            assertEquals(InstagramBridge.alasan(400, "{\"title\":\"People under 25\"}"), t.error)
+        }
+    }
 }
 
 private class NyataPlatform(dir: File, val tulis: (String) -> Unit) : Platform {

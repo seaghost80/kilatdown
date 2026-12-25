@@ -69,4 +69,41 @@ class InstagramTest {
         assertEquals(listOf("[C9] 1.mp4", "[C9] 2.jpg"), items.map { it.fileName })
         assertEquals(listOf(true, false), items.map { it.isVideo })
     }
+
+    @Test fun alasanPenolakanDisebutkan() {
+        val usia = """{"message":"geoblock_required","title":"People under 25 can't see this content","blocks_logging_data":"MIN_AGE_ACCOUNT","status":"fail"}"""
+        assertTrue("25" in InstagramBridge.alasan(400, usia))
+        val wilayah = """{"message":"geoblock_required","title":"Not available in your country","status":"fail"}"""
+        assertTrue("Not available in your country" in InstagramBridge.alasan(400, wilayah))
+        val hilang = InstagramBridge.alasan(404, """{"message":"No Media Match","status":"fail"}""")
+        val lain = InstagramBridge.alasan(-1, "")
+        assertTrue(hilang != lain)
+        // postingan yang ada (200) dengan judul mirip pesan usia bukan batasan usia
+        assertEquals(lain, InstagramBridge.alasan(200, """{"title":"toys for kids under 12"}"""))
+    }
+
+    @Test fun tautanAsalTugasLamaDariNamaBerkas() {
+        val cdn = "https://scontent-cgk2-1.cdninstagram.com/o1/v/x.mp4?oe=6B3434C1"
+        assertEquals("https://www.instagram.com/p/Cop84x6u7CP/" to 0, InstagramBridge.asalDariNama(cdn, "akun - Judul [Cop84x6u7CP].mp4"))
+        assertEquals("https://www.instagram.com/p/BQ0eAlwhDrw/" to 2, InstagramBridge.asalDariNama(cdn, "akun [BQ0eAlwhDrw] 3.jpg"))
+        assertEquals(null, InstagramBridge.asalDariNama("https://contoh.com/a.mp4", "a [Cop84x6u7CP].mp4"))
+    }
+
+    @Test fun waktuKedaluwarsaDibacaDariAlamat() {
+        val oe = 0x6B3434C1L * 1000
+        val ig = "https://x.cdninstagram.com/v.mp4?a=1&oe=6B3434C1&_nc=2"
+        assertFalse(Engine.tautanKedaluwarsa(ig, oe - 3600_000))
+        assertTrue(Engine.tautanKedaluwarsa(ig, oe + 1000))
+        assertTrue(Engine.tautanKedaluwarsa("https://x.googlevideo.com/videoplayback?expire=1700000000&id=1", 1700000001000))
+        assertTrue(Engine.tautanKedaluwarsa("https://m.googlevideo.com/api/manifest/hls/expire/1700000000/ei/x", 1700000001000))
+        assertFalse(Engine.tautanKedaluwarsa("https://contoh.com/berkas.zip"))
+    }
+
+    @Test fun tautanAsalIkutTersimpan() {
+        val t = DownloadTask(url = "https://cdn.example/v.mp4", fileName = "v.mp4", sourceUrl = "https://www.instagram.com/p/ABCDE/", sourceIndex = 2)
+        val u = DownloadTask.fromJson(JSONObject(t.toJson().toString()))
+        assertEquals("https://www.instagram.com/p/ABCDE/", u.asal); assertEquals(2, u.sourceIndex)
+        val lama = JSONObject(t.toJson().toString()).apply { remove("sourceUrl"); remove("sourceIndex") }
+        assertEquals("https://cdn.example/v.mp4", DownloadTask.fromJson(lama).asal)
+    }
 }
