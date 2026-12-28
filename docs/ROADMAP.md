@@ -230,11 +230,11 @@ Uji pertama di internet sungguhan: film terbuka Blender **Big Buck Bunny** lewat
 - Sesudah masuk, unduhan Instagram yang gagal dicoba ulang otomatis. Desktop belum punya layar login.
 - BELUM diuji dengan akun sungguhan maupun di HP.
 
-## Android 0.7.4 (29 Des 2026, uji — belum rilis)
+## Android 0.7.4 + Desktop 0.9.3 (29 Des 2026)
 - **Nama berkas torrent tetap berekstensi**: tiap nama dulu dipotong 80 huruf dari belakang, jadi rilisan bernama panjang
   kehilangan `.mp4`/`.srt`. Kini batasnya 200 byte dan yang dipendekkan bagian sebelum ekstensi (`potongNama`).
 - Jalur > 240 huruf tidak lagi membuat seluruh torrent ditolak; berkas yang namanya jadi kembar diberi ` (2)`.
-- Berlaku juga untuk desktop (mesin yang sama), menunggu rilis desktop berikutnya. Berkas lama tidak diganti namanya.
+- Berlaku juga untuk desktop (mesin yang sama). Berkas lama tidak diganti namanya.
 - Uji: `:core:test` 44/44 (3 uji baru gagal di kode lama). Belum dicoba di HP.
 
 ## Berikutnya (v0.7)
