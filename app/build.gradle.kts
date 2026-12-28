@@ -20,8 +20,8 @@ android {
         applicationId = "com.seaghostcreative.kilatdown"
         minSdk = 33   // syarat NewPipeExtractor tanpa desugaring (README v0.27)
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.7.3"
+        versionCode = 16
+        versionName = "0.7.4"
         // Versi GitHub memeriksa pembaruan sendiri; versi Play wajib false (kebijakan Play).
         buildConfigField("boolean", "UPDATE_CHECK", "true")
     }

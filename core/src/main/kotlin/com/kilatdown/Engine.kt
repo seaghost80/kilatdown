@@ -1274,7 +1274,7 @@ object Engine {
             announceUrls = parsed.announceUrls
         }
         if (task.fileName.isBlank()) {
-            task.fileName = info.name.take(120).replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_")
+            task.fileName = potongNama(info.name.replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_"))
         }
         task.totalSize = info.totalLength
         onChange(task)
@@ -1357,8 +1357,8 @@ object Engine {
     /** Torrent multi-file: potong part file kontigu ke pohon folder lewat platform
      *  (desktop: folder di downloadRoot; Android: MediaStore per-file subfolder). */
     private fun saveTreeToDownloads(task: DownloadTask, part: File, info: TorrentInfo): String {
-        val folder = (task.fileName.ifBlank { info.name }).take(120)
-            .replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_")
+        val folder = potongNama(task.fileName.ifBlank { info.name }
+            .replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_"), 120)
         if (info.fileEntries.isEmpty()) throw RuntimeException(tr("Torrent multi-berkas tanpa daftar berkas", "Multi-file torrent without a file list"))
         val entries = info.fileEntries.map { it.copy(mime = guessMime(it.relPath)) }
         return P.storeTree(folder, categoryFor(folder), entries, part)

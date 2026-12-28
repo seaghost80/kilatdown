@@ -177,14 +177,47 @@ object Bencode {
  *  aliran piece kontigu, mime untuk platform simpan. */
 data class TreeEntry(val relPath: String, val length: Long, val offset: Long, val mime: String = "")
 
-/** Segmen path aman: buang ".."/kosong, karakter terlarang diganti "_". */
+/** Potong nama ke [maksByte] byte UTF-8 TANPA membuang ekstensi: yang dipendekkan bagian depannya.
+ *  Batasnya byte, bukan huruf: ext4/Android membatasi 255 byte per nama. */
+internal fun potongNama(nama: String, maksByte: Int = 200): String {
+    if (nama.toByteArray(Charsets.UTF_8).size <= maksByte) return nama
+    val ext = Regex("\\.[A-Za-z0-9]{1,10}$").find(nama)?.value ?: ""
+    val sisa = maksByte - ext.length
+    val sb = StringBuilder()
+    var byte = 0
+    var i = 0
+    while (i < nama.length - ext.length) {
+        val cp = nama.codePointAt(i)
+        byte += when { cp < 0x80 -> 1; cp < 0x800 -> 2; cp < 0x10000 -> 3; else -> 4 }
+        if (byte > sisa) break
+        sb.appendCodePoint(cp)
+        i += Character.charCount(cp)
+    }
+    return sb.toString().trimEnd(' ', '.') + ext
+}
+
+/** Segmen path aman: buang ".."/kosong, karakter terlarang diganti "_"; nama berkas tetap berekstensi. */
 private fun sanitizeRelPath(segs: List<String>): String? {
     val clean = segs.map { s ->
-        s.replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_").trim().trim('.').take(80)
-    }.filter { it.isNotEmpty() && it != "." }
+        s.replace(Regex("[\\\\/:*?\"<>|\r\n\t]"), "_").trim().trim('.').trim()
+    }.filter { it.isNotEmpty() }
     if (clean.isEmpty()) return null
-    val joined = clean.joinToString("/")
-    return if (joined.length > 240) null else joined
+    fun susun(folder: Int, berkas: Int) =
+        (clean.dropLast(1).map { potongNama(it, folder) } + potongNama(clean.last(), berkas)).joinToString("/")
+    val biasa = susun(folder = 80, berkas = 200)
+    return if (biasa.length <= 240) biasa else susun(folder = 40, berkas = 120)
+}
+
+/** Dua berkas bernama sama (mis. sesudah dipotong) diberi " (2)" di depan ekstensi supaya tidak saling menimpa. */
+private fun jalurUnik(rel: String, terpakai: MutableSet<String>): String {
+    var calon = rel
+    var n = 2
+    while (!terpakai.add(calon.lowercase())) {
+        val titik = rel.lastIndexOf('.').takeIf { it > rel.lastIndexOf('/') + 1 } ?: rel.length
+        calon = "${rel.substring(0, titik)} ($n)${rel.substring(titik)}"
+        n++
+    }
+    return calon
 }
 
 /** Metadata .torrent hasil parse (satu berkas atau pohon multi-file). */
@@ -277,6 +310,7 @@ class TorrentInfo private constructor(
             }
             // multi-file: daftar berkas + offset dalam aliran piece kontigu
             val entries = ArrayList<TreeEntry>()
+            val terpakai = HashSet<String>()
             if (single == null) {
                 var off = 0L
                 for (f in files!!) {
@@ -288,7 +322,7 @@ class TorrentInfo private constructor(
                         (s as? ByteArray)?.toString(Charsets.UTF_8)?.trim()?.ifBlank { null }
                     } ?: emptyList()
                     val rel = sanitizeRelPath(segs)
-                    if (rel != null && len > 0) entries.add(TreeEntry(rel, len, off))
+                    if (rel != null && len > 0) entries.add(TreeEntry(jalurUnik(rel, terpakai), len, off))
                     off += len
                 }
                 if (entries.isEmpty() || entries.sumOf { it.length } != total) {
@@ -296,7 +330,7 @@ class TorrentInfo private constructor(
                 }
             }
             return TorrentInfo(
-                name.take(200), total, pieceLength, hashes, infoHash,
+                potongNama(name), total, pieceLength, hashes, infoHash,
                 urls.filter { it.isNotEmpty() }.distinct(), single != null, seedNodes, entries
             )
         }

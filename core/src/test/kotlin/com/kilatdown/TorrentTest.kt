@@ -122,6 +122,45 @@ class TorrentTest {
         seeder.close()
     }
 
+    /** Metainfo multi-file seadanya (isi piece tidak diperiksa oleh parse). */
+    private fun torrentBernama(vararg jalur: List<String>): TorrentInfo = TorrentInfo.parse(benc(linkedMapOf(
+        "announce" to "http://127.0.0.1:1/announce",
+        "info" to linkedMapOf<String, Any?>(
+            "name" to "folderku", "piece length" to 65_536L, "pieces" to ByteArray(20),
+            "files" to jalur.map { mapOf("length" to 10L, "path" to it) }
+        )
+    )))
+
+    /** Nama film rilisan > 80 huruf dulu terpotong sampai .mp4/.srt hilang (laporan pemakai 29 Des 2026). */
+    @Test fun namaPanjangTetapBerekstensi() {
+        val dasar = "Contoh.Judul.Film.Yang.Panjang.Sekali.2026.1080p.AMZN.WEB-DL.DDP5.1.Atmos.H.264-KELOMPOKRILIS"
+        assertTrue(dasar.length > 80)
+        val n = torrentBernama(listOf("$dasar.mp4"), listOf("$dasar.id.srt"), listOf("Subs", "$dasar.en.srt")).fileEntries.map { it.relPath }
+        assertEquals(listOf("$dasar.mp4", "$dasar.id.srt", "Subs/$dasar.en.srt"), n)
+    }
+
+    /** Nama yang tetap harus dipotong: ekstensi utuh, muat 255 byte (batas ext4/Android), dan tidak saling menimpa. */
+    @Test fun namaKelewatPanjangDipotongDiDepanEkstensi() {
+        for (huruf in listOf("a", "é", "映", "😀")) {
+            val p = huruf.repeat(300)
+            val n = torrentBernama(listOf("$p-1.mp4"), listOf("$p-2.mp4"), listOf("$p.srt")).fileEntries.map { it.relPath }
+            assertTrue(n[0].endsWith(".mp4") && n[1].endsWith(".mp4") && n[2].endsWith(".srt"), "$n")
+            assertEquals(3, n.toSet().size, "nama kembar: $n")
+            for (x in n) {
+                assertTrue(x.toByteArray(Charsets.UTF_8).size <= 255, "terlalu panjang: $x")
+                assertFalse('\uFFFD' in String(x.toByteArray(Charsets.UTF_8), Charsets.UTF_8) || '?' in String(x.toByteArray(Charsets.UTF_8), Charsets.UTF_8), "huruf terbelah: $x")
+            }
+        }
+    }
+
+    /** Jalur > 240 huruf dulu membuat SELURUH torrent ditolak ("Daftar 'files' tidak konsisten"). */
+    @Test fun jalurDalamTidakMenolakTorrent() {
+        val f = "f".repeat(79)
+        val n = torrentBernama(listOf(f, f, f, "film.mp4"), listOf("lain.srt")).fileEntries.map { it.relPath }
+        assertTrue(n[0].endsWith("/film.mp4"), "$n")
+        assertEquals("lain.srt", n[1])
+    }
+
     /** Torrent multi-file: dua berkas (satu di subfolder) lintas aliran piece kontigu. */
     private fun fixtureMulti(): Fixture {
         val a = ByteArray(100_000) { ((it * 17 + 3) % 251).toByte() }
